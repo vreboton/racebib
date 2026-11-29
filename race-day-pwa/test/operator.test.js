@@ -36,6 +36,8 @@ async function operatorFixture() {
     get: () => (url, options) => {
       const match = /events\/([^/]+)\/timing\/checkpoints\/([^/]+)\/offline-permit$/.exec(url)
       if (!match) return transport(url, options)
+      if (window.denyOfflinePermit?.()) return Promise.resolve(new Response(
+        JSON.stringify({ title: 'Window is closed', code: 'offline_window_closed' }), { status: 409 }))
       const issuedAt = Math.floor(window.Date.now() / 1000)
       const bytes = Buffer.from(JSON.stringify({ id: randomUUID(), operatorId: 'u', eventId: match[1], checkpointId: match[2],
         generation: assignment.generation, policyRevision: assignment.offlinePolicyRevision, issuedAt, expiresAt: issuedAt + 43200 }))
@@ -175,7 +177,7 @@ test('scopes checkpoint choices to the selected event and clears them after even
 
   try {
     start()
-    await waitFor(() => get('assigned-event').options.length === 3)
+    await waitFor(() => window.localStorage.getItem('racebib.checkpoint.snapshot.u'))
     const events = get('assigned-event')
     const stations = get('assigned-checkpoint')
     const ids = select => Array.from(select.options, x => x.value)
@@ -194,8 +196,10 @@ test('scopes checkpoint choices to the selected event and clears them after even
     assert.equal(stations.value, '')
     assert.equal(get('capture-button').disabled, true)
     select(stations, 'cp3')
+    available = [first, second, { ...other, eventName: 'Other race updated' }, archived]
+    const snapshotKey = 'racebib.checkpoint.snapshot.u'
     pollAssignments()
-    await waitFor(() => get('assigned-checkpoint').value === 'cp3')
+    await waitFor(() => window.localStorage.getItem(snapshotKey)?.includes('Other race updated'))
     assert.equal(stations.value, 'cp3')
     available = [first, second]
     pollAssignments()
@@ -238,6 +242,7 @@ test('saves consecutive offline crossings and automatically resolves them after 
     get(id).dispatchEvent(new window.Event('change'))
   }
   async function capture(bib) {
+    await waitFor(() => !get('capture-button').disabled)
     get('bib').value = bib
     get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
     await waitFor(() => get('bib').value === '')
@@ -454,27 +459,33 @@ test('missing or denied Web Locks pauses sync while allowing consecutive durable
   }
 })
 
-test('assignment refresh invalidates a permit issued by another tab after initialization', async () => {
-  const { window, get, start } = await operatorFixture()
-  let grants = [assignment]
+test('legacy permits require explicit reissuance, and closed-window denial survives immediate disconnect', async () => {
+  const { window, get, enableOffline, start } = await operatorFixture()
+  let denied = false
+  const storageKey = 'racebib.checkpoint.permits.u'
+  window.localStorage.setItem(storageKey, '[["e:cp",{"envelope":{"payload":"old","signature":"old"}}]]')
   window.fetch = async url => {
     if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
-    if (url.endsWith('/timing-assignments')) return json(grants)
-    throw new Error('Unexpected capture request')
+    if (url.endsWith('/timing-assignments')) return json([assignment])
+    throw new Error('Unexpected timing request')
   }
+  window.denyOfflinePermit = () => denied
   try {
     start()
     await waitFor(() => !get('capture-button').disabled)
-    const response = await window.fetch('/api/v1/events/e/timing/checkpoints/cp/offline-permit')
-    const envelope = await response.json()
-    const storageKey = 'racebib.checkpoint.permits.u'
-    window.localStorage.setItem(storageKey, JSON.stringify([['e:cp', {
-      envelope, lastWall: Date.now(), lastVerifiedTime: Date.now(),
-    }]]))
-    grants = []
-    get('refresh').click()
-    await waitFor(() => window.localStorage.getItem(storageKey) === '[]')
+    assert.equal(window.localStorage.getItem(storageKey), null)
+    assert.match(get('permit-status').textContent, /No offline permit/)
+    await enableOffline()
+    denied = true
+    get('offline-permit').click()
+    await waitFor(() => get('notice').textContent.includes('Window is closed'))
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false })
+    window.dispatchEvent(new window.Event('offline'))
     assert.equal(get('capture-button').disabled, true)
+    get('bib').value = '0042'
+    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    assert.equal(get('bib').value, '0042')
+    assert.doesNotMatch(get('captures').textContent, /Bib 0042/)
   } finally {
     window.close()
   }
