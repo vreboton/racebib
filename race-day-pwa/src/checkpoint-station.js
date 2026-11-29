@@ -1,6 +1,9 @@
+import { permitMatchesAssignment, permitTime } from './station-permit.js'
+import { authorizationRevision, confirmOnlineAuthorization, installAuthorization, invalidateAuthorization, readAuthorization,
+  reconcileAuthorization, selectAuthorizationAccount, stationKey, useAuthorization, useOnlineAuthorization } from './authorization-store.js'
 import { clockSample, clockWarning, createCapture, prepareSubmission } from './capture.js'
 import { loadAccountCaptures, openCaptureStore, readCapture, saveCapture } from './capture-store.js'
-import { captureLockName, retryDelay, validOfflineSnapshot } from './offline-policy.js'
+import { captureLockName, retryDelay } from './offline-policy.js'
 
 export function startCheckpoint() {
   const el = id => document.getElementById(id)
@@ -8,6 +11,13 @@ export function startCheckpoint() {
   const deviceKey = 'racebib.checkpoint.device'
   const offlineAccountKey = 'racebib.checkpoint.offline-account'
   const snapshotKey = accountId => 'racebib.checkpoint.snapshot.' + accountId
+  const legacyPermitKey = accountId => 'racebib.checkpoint.permits.' + accountId
+  const verificationKey = import.meta.env.VITE_OFFLINE_PERMIT_PUBLIC_KEY
+  let deniedStationKey
+  let permitView
+  let refreshingPermit = false
+  let clearingAuthorization = 0
+  let issuingPermit = false
   const maximumPending = 200
   const probeLifetime = 45_000
   let session
@@ -48,9 +58,130 @@ export function startCheckpoint() {
   function persistSnapshot() {
     try {
       localStorage.setItem(snapshotKey(session.user.id), JSON.stringify(snapshot))
-      localStorage.setItem(offlineAccountKey, session.user.id)
     } catch (error) {
       storageFailure(session, error)
+    }
+  }
+
+  const denialFenceKey = (operator, station) => 'racebib.checkpoint.denial-fence.' +
+    JSON.stringify([operator.user.id, station ? stationKey(station) : null, station?.generation ?? null])
+  const signOutFenceKey = operator => denialFenceKey(operator) + '.sign-out'
+  const onlineDenialFence = (operator, station) => JSON.stringify([
+    localStorage.getItem(denialFenceKey(operator)),
+    localStorage.getItem(denialFenceKey(operator, station)),
+  ])
+
+  const denialFence = (operator, station, onlineFence = onlineDenialFence(operator, station)) => {
+    const signOut = localStorage.getItem(signOutFenceKey(operator))
+    return signOut ? JSON.stringify([onlineFence, signOut]) : onlineFence
+  }
+
+  const stationDenied = (station = selectedAssignment()) =>
+    Boolean(session && station && deniedStationKey === denialFenceKey(session, station))
+
+  function eligible(operator) {
+    return Boolean(document) && session === operator && clearingAuthorization === 0
+  }
+
+  function selectedPermit() {
+    const station = selectedAssignment()
+    return permitMatchesAssignment(permitView?.claims, session?.user.id, station) ? permitView : undefined
+  }
+
+  async function refreshPermit() {
+    const operator = session
+    const station = selectedAssignment()
+    if (!operator || !station || !storageReady || storageFailed || !eligible(operator) || refreshingPermit) return
+    refreshingPermit = true
+    try {
+      const db = await database
+      const valid = () => eligible(operator) && selectedAssignment() === station
+      const allowed = await useOnlineAuthorization(db, operator.user.id, station, valid, () => onlineDenialFence(operator, station))
+      if (!valid()) return
+      deniedStationKey = allowed || !station.entryOpen ? undefined : denialFenceKey(operator, station)
+      updateStatus()
+      if (!verificationKey) return
+      const previous = selectedPermit()
+      const candidate = await readAuthorization(db, operator.user.id, station, verificationKey,
+        () => eligible(operator) && selectedAssignment() === station, previous)
+      const checked = await useAuthorization(db, operator.user.id, station, candidate,
+        () => eligible(operator) && selectedAssignment() === station && candidate.denialFence === denialFence(operator, station))
+      if (eligible(operator) && selectedAssignment() === station) {
+        if (checked?.remaining > 0) permitView = candidate
+        else if (candidate || previous) {
+          const expired = candidate ?? previous
+          permitView = { ...expired, lastVerifiedTime: expired.claims.expiresAt * 1000 }
+        } else permitView = undefined
+        updateStatus()
+      }
+    } catch (error) {
+      storageFailure(operator, error)
+    } finally {
+      refreshingPermit = false
+    }
+  }
+
+  async function denyAuthorization(operator, options = {}) {
+    const active = session === operator
+    if (active) {
+      const selected = selectedAssignment()
+      if (!options.signOut && selected && (!options.station || (stationKey(selected) === stationKey(options.station) &&
+        selected.generation === options.station.generation))) deniedStationKey = denialFenceKey(operator, selected)
+      clearingAuthorization += 1
+      if (!options.station || (permitView?.claims.generation === options.station.generation &&
+        stationKey(permitView.claims) === stationKey(options.station))) permitView = undefined
+      updateStatus()
+    }
+    // A negative-only marker closes the gap before the denial transaction,
+    // including when that transaction fails. It cannot establish authority.
+    try {
+      const key = options.signOut ? signOutFenceKey(operator) : denialFenceKey(operator, options.station)
+      localStorage.setItem(key, crypto.randomUUID())
+    }
+    catch (error) { storageFailure(operator, error) }
+    try {
+      await invalidateAuthorization(await database, operator.user.id, options)
+    } catch (error) {
+      storageFailure(operator, error)
+    } finally {
+      if (active) clearingAuthorization -= 1
+      if (session === operator) updateStatus()
+    }
+  }
+
+  async function issuePermit() {
+    const operator = session
+    const assignment = selectedAssignment()
+    if (!onlineReady() || !assignment?.entryOpen || issuingPermit || (!verificationKey && !stationDenied(assignment)) || storageFailed) return
+    issuingPermit = true
+    updateStatus()
+    try {
+      const db = await database
+      const onlineFence = onlineDenialFence(operator, assignment)
+      const fence = denialFence(operator, assignment, onlineFence)
+      const revision = await authorizationRevision(db, operator.user.id, () => eligible(operator))
+      if (revision === null) return
+      const eligibleResponse = () => eligible(operator) && Boolean(operator.accessToken) && fence === denialFence(operator, assignment)
+      const path = checkpointPath(assignment) + '/offline-permit'
+      const result = await api(path + (verificationKey ? '' : '?verifyOnly=true'), { operator, body: {}, denialStation: assignment })
+      const installed = verificationKey
+        ? await installAuthorization(db, operator.user.id, assignment, result, verificationKey, revision, eligibleResponse, Date.now(), fence, onlineFence)
+        : result?.generation === assignment.generation &&
+          await confirmOnlineAuthorization(db, operator.user.id, assignment, revision, eligibleResponse, onlineFence)
+      if (!installed) throw new Error('Offline authorization changed during issuance. Refresh assignments and request a new permit.')
+      if (session === operator) {
+        permitView = undefined
+        await refreshPermit()
+        notice()
+      }
+    } catch (error) {
+      if (session === operator) {
+        if (error.status === 401) requireAuthentication(operator)
+        notice(error.message)
+      }
+    } finally {
+      issuingPermit = false
+      updateStatus()
     }
   }
 
@@ -63,7 +194,7 @@ export function startCheckpoint() {
     el('notice').hidden = !message
   }
 
-  async function api(path, { body, key, operator = session } = {}) {
+  async function api(path, { body, key, operator = session, denialStation, accountProbe = false } = {}) {
     const headers = { Accept: 'application/json' }
     if (operator) headers.Authorization = 'Bearer ' + operator.accessToken
     if (body) headers['Content-Type'] = 'application/json'
@@ -72,8 +203,19 @@ export function startCheckpoint() {
       headers, cache: 'no-store', signal: AbortSignal.timeout(10_000),
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     })
+    const closesStation = code => ['offline_window_closed', 'capture_closed', 'event_completed'].includes(code)
+    const deniedByHeaders = response.status === 403 ||
+      (response.status === 409 && closesStation(response.headers.get('RaceBib-Authorization-Denial')))
+    if (deniedByHeaders && denialStation) await denyAuthorization(operator, { station: denialStation })
+    if (response.status === 403 && accountProbe) {
+      if (session === operator) clearAssignments(operator)
+      await denyAuthorization(operator)
+    }
     const payload = response.status === 204 ? null : await response.json().catch(() => null)
     if (!response.ok) {
+      if (!deniedByHeaders && response.status === 409 && denialStation && closesStation(payload?.code)) {
+        await denyAuthorization(operator, { station: denialStation })
+      }
       const error = new Error(payload?.title || payload?.message || `RaceBib returned HTTP ${response.status}.`)
       error.status = response.status
       error.code = payload?.code
@@ -84,7 +226,7 @@ export function startCheckpoint() {
   }
 
   function storageFailure(operator, error) {
-    if (session !== operator) return
+    if (!document || session !== operator) return
     storageFailed = true
     el('storage-status').textContent = 'Capture storage failed. Reload before recording or retrying. ' + error.message
     render()
@@ -100,7 +242,7 @@ export function startCheckpoint() {
     }
   }
 
-  async function setSession(operator) {
+  async function setSession(operator, authenticated = false) {
     storageReady = false
     storageFailed = false
     el('bib').value = ''
@@ -111,6 +253,7 @@ export function startCheckpoint() {
     assignments = []
     assignmentsLoaded = false
     snapshot = undefined
+    permitView = undefined
     forceRequested = false
     clearTimeout(syncTimer)
     renderAssignments('', '')
@@ -124,7 +267,16 @@ export function startCheckpoint() {
     if (!operator) return
     try {
       database ??= openCaptureStore()
-      const saved = await loadAccountCaptures(await database, operator.user.id, sessionStorage)
+      const db = await database
+      const selected = await selectAuthorizationAccount(db, operator.user.id, {
+        authenticated: authenticated || Boolean(operator.accessToken), initialize: !authenticated,
+        eligible: () => session === operator,
+      })
+      if (session !== operator) return
+      if (!selected) { expireSession(); return }
+      if (operator.accessToken) localStorage.setItem(offlineAccountKey, operator.user.id)
+      localStorage.removeItem(legacyPermitKey(operator.user.id))
+      const saved = await loadAccountCaptures(db, operator.user.id, sessionStorage)
       if (session !== operator) return
       rows = saved
       snapshot = JSON.parse(localStorage.getItem(snapshotKey(operator.user.id)) || 'null')
@@ -136,6 +288,7 @@ export function startCheckpoint() {
       storageReady = true
       el('storage-status').textContent = 'Captures are stored on this device. Clearing site data removes them. The browser may also reclaim storage.'
       render()
+      await refreshPermit()
       void requestPersistence(operator)
     } catch (error) {
       storageFailure(operator, error)
@@ -182,8 +335,13 @@ export function startCheckpoint() {
   }
 
   const queueFull = () => rows.filter(row => !row.receipt && row.state !== 'Rejected').length + savingCaptures >= maximumPending
-  const offlineAllowed = () => validOfflineSnapshot(snapshot)
-  const canCapture = () => storageReady && !storageFailed && (onlineReady() || offlineAllowed()) &&
+  function remainingPermitTime(permit = selectedPermit()) {
+    return permit ? permit.claims.expiresAt * 1000 - permitTime(permit, Date.now(), performance.now()) : 0
+  }
+
+  const offlineAllowed = () => clearingAuthorization === 0 && remainingPermitTime() > 0
+  const canCapture = () => storageReady && !storageFailed && clearingAuthorization === 0 &&
+    !stationDenied() && (onlineReady() || offlineAllowed()) &&
     selectedAssignment()?.entryOpen === true && !queueFull()
 
   function formatStationTime(date, zone, includeDate = false) {
@@ -221,6 +379,7 @@ export function startCheckpoint() {
   }
 
   function updateStatus() {
+    if (!document || !el('station-time')) return
     updateStationTime()
     el('capture-button').disabled = !canCapture()
     const online = onlineReady()
@@ -229,7 +388,8 @@ export function startCheckpoint() {
     if (queueFull()) detail = syncSupported()
       ? 'Queue full. Sync pending captures to continue.'
       : 'Queue full. Restore Web Locks support to synchronize and continue.'
-    else if (storageReady && !storageFailed && !online && !offlineAllowed()) detail = 'Connect and sign in to renew offline access.'
+    else if (stationDenied()) detail = 'RaceBib denied station access. Saved captures remain on this device. Recheck station access online'
+    else if (storageReady && !storageFailed && !online && !offlineAllowed()) detail = 'Connect, sign in and get an offline permit to capture without a connection.'
     const quality = online ? clockWarning(sample) || 'Device clock checked.' :
       'Clock check is stale or unavailable. Captures use the current device time.'
     el('clock').textContent = connection + ' | ' + detail + '. ' + quality
@@ -237,6 +397,16 @@ export function startCheckpoint() {
     el('assignment-freshness').textContent = snapshot
       ? (online ? 'Assignments checked ' : 'Cached assignments checked ') + new Date(snapshot.verifiedAt).toLocaleString()
       : 'No verified assignments on this device.'
+    const permit = selectedPermit()
+    const remaining = remainingPermitTime(permit)
+    el('permit-status').textContent = !verificationKey ? 'Offline permits are unavailable in this app build.' : permit
+      ? 'Offline permit expires ' + formatStationTime(new Date(permit.claims.expiresAt * 1000), 'UTC', true) + ' UTC. ' +
+        (remaining > 0 ? Math.ceil(remaining / 60_000) + ' minutes remaining.' :
+          'Offline capture unavailable. Check the device clock and request a new permit online.')
+      : 'No offline permit for this station. Request one online before disconnecting.'
+    const denied = stationDenied()
+    el('offline-permit').textContent = denied && !verificationKey ? 'Recheck station access' : 'Get offline permit'
+    el('offline-permit').disabled = (!verificationKey && !denied) || !online || issuingPermit || storageFailed || !selectedAssignment()?.entryOpen
     el('reauthenticate').disabled = !navigator.onLine
     el('sync-compatibility').hidden = syncSupported()
     el('sync-now').disabled = !syncSupported() || !session?.accessToken || !navigator.onLine || !storageReady || storageFailed
@@ -252,10 +422,10 @@ export function startCheckpoint() {
     try {
       const wall = Date.now()
       const start = performance.now()
-      const result = await api('/me/timing-clock', { operator })
+      const result = await api('/me/timing-clock', { operator, accountProbe: true })
       const elapsed = performance.now() - start
       const next = clockSample(wall, Date.now(), elapsed, result.serverUtc)
-      const available = loadAssignments ? await api('/me/timing-assignments', { operator }) : null
+      const available = loadAssignments ? await api('/me/timing-assignments', { operator, accountProbe: true }) : null
       if (session !== operator) return
       sample = next
       lastProbe = performance.now()
@@ -268,6 +438,10 @@ export function startCheckpoint() {
         renderAssignments(single?.eventId ?? previousEvent, single?.checkpointId ?? previousCheckpoint)
         assignmentsLoaded = true
         snapshot = { assignments, verifiedAt: Date.now(), eventId: '', checkpointId: '' }
+        updateStatus()
+        const stored = await reconcileAuthorization(await database, operator.user.id, assignments, () => eligible(operator))
+        if (!stored || session !== operator) return
+        void refreshPermit()
         rememberStation()
         if (!assignments.length) notice('No checkpoint assignments. Ask race control for access.')
       }
@@ -278,7 +452,6 @@ export function startCheckpoint() {
         notice(error.status === 401 ? 'Session expired. Sign in again to continue pending captures.' : error.message)
         if (error.status === 401) requireAuthentication(operator)
         if (error.status === 403) {
-          invalidateAssignments(operator)
           notice('RaceBib denied checkpoint access. Contact Race Control. Saved captures remain on this device.')
         }
       }
@@ -300,8 +473,9 @@ export function startCheckpoint() {
     void setSession(undefined)
   }
 
-  function invalidateAssignments(operator) {
+  function clearAssignments(operator) {
     snapshot = undefined
+    permitView = undefined
     assignments = []
     assignmentsLoaded = false
     connected = false
@@ -360,7 +534,7 @@ export function startCheckpoint() {
       return
     }
     try {
-      const result = await api(checkpointPath(row.assignment) + '/registrations?bib=' + encodeURIComponent(row.bib), { operator })
+      const result = await api(checkpointPath(row.assignment) + '/registrations?bib=' + encodeURIComponent(row.bib), { operator, denialStation: row.assignment })
       if (session !== operator) {
         row.state = 'Retry needed'
         await saveAndRender(operator, row)
@@ -405,7 +579,7 @@ export function startCheckpoint() {
         row.state = 'Retry needed'
         return
       }
-      const receipt = await api(checkpointPath(row.assignment) + '/observations', { operator, body, key: row.key })
+      const receipt = await api(checkpointPath(row.assignment) + '/observations', { operator, body, key: row.key, denialStation: row.assignment })
       if (receipt?.observationId !== row.observationId || typeof receipt.outcome !== 'string') {
         throw new Error('RaceBib returned an unexpected receipt.')
       }
@@ -595,9 +769,8 @@ export function startCheckpoint() {
     try {
       const operator = await api('/auth/login', { body: { email: el('email').value.trim(), password: el('password').value }, operator: null })
       if (session && session.user.id !== operator.user.id && !confirmLeaving()) return
-      localStorage.setItem(offlineAccountKey, operator.user.id)
       sessionStorage.setItem(sessionKey, JSON.stringify(operator))
-      await setSession(operator)
+      await setSession(operator, true)
       await probe(true)
     } catch (error) { notice(error.message) }
     finally { el('password').value = ''; el('login').querySelector('button').disabled = false }
@@ -614,8 +787,10 @@ export function startCheckpoint() {
     if (!confirmLeaving()) return
     const operator = session
     localStorage.removeItem(offlineAccountKey)
+    const revocation = denyAuthorization(operator, { signOut: true })
     expireSession()
     notice('Signed out. Pending captures stay on this device for your account.')
+    await revocation
     if (!operator?.accessToken) return
     try { await api('/auth/logout', { body: {}, operator }) } catch { /* Local session is already cleared. */ }
   })
@@ -641,7 +816,37 @@ export function startCheckpoint() {
     }
     savingCaptures += 1
     updateStatus()
-    const saved = await persist(operator, row)
+    let saved
+    if (row.capturedOffline) {
+      try {
+        const permit = selectedPermit()
+        const result = await useAuthorization(await database, operator.user.id, row.assignment, permit,
+          () => eligible(operator) && permit.denialFence === denialFence(operator, row.assignment), row)
+        if (result?.capture) {
+          row.offlinePermitId = permit.claims.id
+          row.revision = 1
+          saved = true
+        } else if (session === operator) {
+          notice('Offline authorization changed or expired. The bib has not been recorded.')
+          void refreshPermit()
+        }
+      } catch (error) {
+        storageFailure(operator, error)
+      }
+    } else {
+      try {
+        saved = await useOnlineAuthorization(await database, operator.user.id, row.assignment,
+          () => eligible(operator) && onlineReady() && localStorage.getItem(offlineAccountKey) === operator.user.id,
+          () => onlineDenialFence(operator, row.assignment), row)
+        if (saved) row.revision = 1
+        else if (session === operator) {
+          notice('Station authorization changed. The bib has not been recorded.')
+          void refreshPermit()
+        }
+      } catch (error) {
+        storageFailure(operator, error)
+      }
+    }
     savingCaptures -= 1
     if (session !== operator) return
     if (!saved) { render(); return }
@@ -652,28 +857,37 @@ export function startCheckpoint() {
     render()
     if (canSync()) void processCapture(operator, row)
   })
+  el('offline-permit').addEventListener('click', () => void issuePermit())
   el('sync-now').addEventListener('click', () => void probe(true, true))
   el('refresh').addEventListener('click', () => void probe(true))
   el('assigned-event').addEventListener('change', () => {
     renderCheckpoints()
     if (snapshot) rememberStation()
     updateStatus()
+    void refreshPermit()
   })
   el('assigned-checkpoint').addEventListener('change', () => {
     if (snapshot) rememberStation()
     updateStatus()
+    void refreshPermit()
   })
   const onVisible = () => { if (document.visibilityState === 'visible') void probe(true) }
   document.addEventListener('visibilitychange', onVisible)
-  const onOffline = () => { connected = false; render() }
+  const onOffline = () => { connected = false; render(); void refreshPermit() }
   window.addEventListener('offline', onOffline)
   const onOnline = () => { render(); void probe(true) }
   window.addEventListener('online', onOnline)
   const onStorageChange = event => {
     if (!session) return
     if (event.key === snapshotKey(session.user.id) && event.newValue === null) {
-      invalidateAssignments(session)
+      clearAssignments(session)
       render()
+    }
+    const station = selectedAssignment()
+    if (station && (event.key === denialFenceKey(session) || event.key === denialFenceKey(session, station))) {
+      deniedStationKey = denialFenceKey(session, station)
+      updateStatus()
+      void refreshPermit()
     }
     if (event.key === offlineAccountKey && event.newValue !== session.user.id) {
       expireSession()
@@ -686,7 +900,7 @@ export function startCheckpoint() {
   }
   window.addEventListener('beforeunload', onBeforeUnload)
   const probeInterval = setInterval(() => { updateStatus(); void probe(true) }, 15_000)
-  const clockInterval = setInterval(updateStationTime, 1000)
+  const clockInterval = setInterval(() => { updateStatus(); void refreshPermit() }, 1000)
 
   try {
     deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID()
@@ -703,6 +917,7 @@ export function startCheckpoint() {
     el('login').querySelector('button').disabled = true
   }
   return () => {
+    session = undefined
     clearTimeout(syncTimer)
     clearInterval(probeInterval)
     clearInterval(clockInterval)

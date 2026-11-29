@@ -2,10 +2,13 @@ import { loadCaptures } from './capture.js'
 
 export function openCaptureStore() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('racebib-checkpoint', 1)
-    request.onupgradeneeded = () => {
-      const captures = request.result.createObjectStore('captures', { keyPath: ['accountId', 'observationId'] })
-      captures.createIndex('account', 'accountId')
+    const request = indexedDB.open('racebib-checkpoint', 2)
+    request.onupgradeneeded = event => {
+      if (event.oldVersion < 1) {
+        const captures = request.result.createObjectStore('captures', { keyPath: ['accountId', 'observationId'] })
+        captures.createIndex('account', 'accountId')
+      }
+      request.result.createObjectStore('authorization')
     }
     request.onerror = () => reject(request.error)
     request.onblocked = () => reject(new Error('Close other checkpoint tabs and reload.'))
