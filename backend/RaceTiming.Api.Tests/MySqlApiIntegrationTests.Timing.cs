@@ -165,6 +165,16 @@ public sealed partial class MySqlApiIntegrationTests
                 return permit.GetProperty("expiresAt").GetInt64() - permit.GetProperty("issuedAt").GetInt64();
             }
 
+            var verifyPath = permitPath + "?verifyOnly=true";
+            using var verifiedAccess = await station.PostAsJsonAsync(verifyPath, new { });
+            Assert.Equal(HttpStatusCode.OK, verifiedAccess.StatusCode);
+            var verifiedGeneration = await verifiedAccess.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(generation, verifiedGeneration.GetProperty("generation").GetGuid());
+            Assert.False(verifiedGeneration.TryGetProperty("signature", out _));
+            using var unassignedAccess = await station.PostAsJsonAsync(
+                $"/api/v1/events/{otherEventId}/timing/checkpoints/{aid}/offline-permit?verifyOnly=true", new { });
+            Assert.Equal(HttpStatusCode.Forbidden, unassignedAccess.StatusCode);
+
             Assert.Equal(12 * 3600, await VerifyPermit());
             using var unauthorizedPolicy = await station.PutAsJsonAsync(policyPath, new { hours = 48, reason = "Not a manager", generation });
             Assert.Equal(HttpStatusCode.Forbidden, unauthorizedPolicy.StatusCode);
@@ -186,6 +196,12 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.InRange(await VerifyPermit(), 3600, 7200);
             await db.Set<RaceTimingSetup>().Where(x => x.RaceId == race.Id)
                 .ExecuteUpdateAsync(x => x.SetProperty(setup => setup.WindowEndUtc, item.EndDate));
+            var closedAt = now.UtcDateTime.AddMinutes(-1);
+            await db.Events.Where(x => x.Id == eventId).ExecuteUpdateAsync(x => x.SetProperty(e => e.EndDate, closedAt));
+            using var closedAccess = await station.PostAsJsonAsync(verifyPath, new { });
+            Assert.Equal(HttpStatusCode.Conflict, closedAccess.StatusCode);
+            Assert.Equal("offline_window_closed", Assert.Single(closedAccess.Headers.GetValues("RaceBib-Authorization-Denial")));
+            await db.Events.Where(x => x.Id == eventId).ExecuteUpdateAsync(x => x.SetProperty(e => e.EndDate, item.EndDate));
             var permitAudits = await db.AuditRecords.Where(x => x.OrganizerId == organizer &&
                 (x.Action == "Timing.OfflinePolicyChanged" || x.Action == "Timing.OfflinePermitIssued"))
                 .Select(x => x.MetadataJson).ToListAsync();

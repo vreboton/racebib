@@ -61,6 +61,12 @@ export function invalidateAuthorization(db, account, { station, signOut = false 
       if ((known && known.generation !== station.generation) ||
         (permit && permit.claims.generation !== station.generation)) return
     }
+    const online = state.online ??= { accountDenied: false, stations: {} }
+    if (station) online.stations[stationKey(station)] = { generation: station.generation }
+    else {
+      online.accountDenied = true
+      online.stations = {}
+    }
     clear(state, station)
     save()
     if (signOut && profile?.account === account) activate(null)
@@ -109,11 +115,53 @@ export async function installAuthorization(db, account, station, envelope, pin, 
       !permitMatchesAssignment(claims, account, state.assignments[key])) return false
     const previous = state.permits[key]?.claims ?? state.retired[key]
     if (previous && (claims.id === previous.id || claims.issuedAt < previous.issuedAt)) return false
+    authorizeOnline(state, station, denialFence)
     state.permits[key] = { envelope, claims, denialFence, lastWall: wall, lastVerifiedTime: Math.max(wall, claims.issuedAt * 1000) }
     state.revision += 1
     save()
     return true
   })
+}
+
+function authorizeOnline(state, station, fence) {
+  const online = state.online ??= { accountDenied: false, stations: {} }
+  online.stations[stationKey(station)] = { generation: station.generation, fence }
+}
+
+export function confirmOnlineAuthorization(db, account, station, revision, eligible, fence) {
+  return transact(db, account, (state, profile, { save }) => {
+    if (profile?.account !== account || state.revision !== revision || !eligible() ||
+      !currentStation(state, station)) return false
+    authorizeOnline(state, station, fence)
+    save()
+    return true
+  })
+}
+
+function currentStation(state, station) {
+  const current = state.assignments[stationKey(station)]
+  return current?.entryOpen === true && current.generation === station.generation
+}
+
+export const initialDenialFence = JSON.stringify([null, null])
+
+export function useOnlineAuthorization(db, account, station, eligible, readFence, row) {
+  return transact(db, account, (state, profile, { capture }) => {
+    if (profile?.account !== account || !eligible() || !currentStation(state, station)) return false
+    const record = state.online?.stations[stationKey(station)]
+    const current = record?.generation === station.generation ? record : undefined
+    const fence = readFence()
+    const allowed = current || state.online?.accountDenied
+      ? current?.fence === fence
+      : fence === initialDenialFence
+    if (!allowed) return false
+    if (row) {
+      if (row.accountId !== account || row.capturedOffline || stationKey(row.assignment) !== stationKey(station) ||
+        row.assignment.generation !== station.generation) return false
+      capture({ ...row, revision: 1 })
+    }
+    return true
+  }, Boolean(row))
 }
 
 export async function readAuthorization(db, account, station, pin, eligible, candidate) {

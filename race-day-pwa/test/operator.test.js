@@ -20,9 +20,9 @@ const publicKey = permitKeys.publicKey.export({ type: 'spki', format: 'der' }).t
 const assignment = { eventId: 'e', checkpointId: 'cp', generation: 'grant', eventName: 'Trail race', timeZoneId: 'Asia/Manila', name: 'Aid', entryOpen: true,
   offlinePolicyRevision: 'policy', operationalStartUtc: '2020-01-01T00:00:00Z', operationalEndUtc: '2099-01-01T00:00:00Z' }
 
-async function operatorFixture() {
+async function operatorFixture(pin = publicKey) {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
-  const output = await build({ define: { 'import.meta.env.VITE_OFFLINE_PERMIT_PUBLIC_KEY': JSON.stringify(publicKey) }, logLevel: 'silent', build: { write: false } })
+  const output = await build({ define: { 'import.meta.env.VITE_OFFLINE_PERMIT_PUBLIC_KEY': JSON.stringify(pin) }, logLevel: 'silent', build: { write: false } })
   const bundle = output.output.find(item => item.type === 'chunk' && item.isEntry)
   const dom = new JSDOM(html, { url: 'http://localhost:5174/', runScripts: 'outside-only', pretendToBeVisual: true })
   const window = dom.window
@@ -463,9 +463,12 @@ test('missing or denied Web Locks pauses sync while allowing consecutive durable
 test('legacy permits require explicit reissuance, and closed-window denial survives immediate disconnect', async () => {
   const { window, get, enableOffline, start } = await operatorFixture()
   let denied = false
+  let unavailable = false
+  window.navigator.locks = undefined
   const storageKey = 'racebib.checkpoint.permits.u'
   window.localStorage.setItem(storageKey, '[["e:cp",{"envelope":{"payload":"old","signature":"old"}}]]')
   window.fetch = async url => {
+    if (unavailable) throw new TypeError('Network request failed')
     if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
     if (url.endsWith('/timing-assignments')) return json([assignment])
     throw new Error('Unexpected timing request')
@@ -477,9 +480,25 @@ test('legacy permits require explicit reissuance, and closed-window denial survi
     assert.equal(window.localStorage.getItem(storageKey), null)
     assert.match(get('permit-status').textContent, /No offline permit/)
     await enableOffline()
+    unavailable = true
+    get('refresh').click()
+    await waitFor(() => get('notice').textContent.includes('Network request failed'))
+    assert.equal(window.navigator.onLine, true)
+    get('bib').value = '0040'
+    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    await waitFor(() => get('captures').textContent.includes('Bib 0040'))
+    unavailable = false
+    get('refresh').click()
+    await waitFor(() => !get('offline-permit').disabled)
     denied = true
     get('offline-permit').click()
     await waitFor(() => get('notice').textContent.includes('Window is closed'))
+    assert.equal(window.navigator.onLine, true)
+    assert.equal(get('capture-button').disabled, true)
+    get('bib').value = '0041'
+    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    assert.equal(get('bib').value, '0041')
+    assert.doesNotMatch(get('captures').textContent, /Bib 0041/)
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false })
     window.dispatchEvent(new window.Event('offline'))
     assert.equal(get('capture-button').disabled, true)
@@ -487,6 +506,17 @@ test('legacy permits require explicit reissuance, and closed-window denial survi
     get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
     assert.equal(get('bib').value, '0042')
     assert.doesNotMatch(get('captures').textContent, /Bib 0042/)
+    assert.match(get('captures').textContent, /Bib 0040/)
+
+    denied = false
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true })
+    window.dispatchEvent(new window.Event('online'))
+    await waitFor(() => !get('offline-permit').disabled)
+    assert.equal(get('capture-button').disabled, true)
+    await enableOffline()
+    await waitFor(() => !get('capture-button').disabled)
+    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    await waitFor(() => get('captures').textContent.includes('Bib 0042'))
   } finally {
     window.close()
   }
@@ -528,5 +558,36 @@ test('definitive denial headers revoke authority before a stalled body is consum
         window.close()
       }
     })
+  }
+})
+
+
+test('a build without a pin can recheck online authorization without granting offline capture', async () => {
+  const { window, get, start } = await operatorFixture('')
+  window.navigator.locks = undefined
+  let generation = 'older'
+  window.localStorage.setItem('racebib.checkpoint.denial-fence.' + JSON.stringify(['u', 'e:cp', 'grant']), 'denied')
+  window.fetch = async url => {
+    if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
+    if (url.endsWith('/timing-assignments')) return json([assignment])
+    if (url.endsWith('/offline-permit?verifyOnly=true')) return json({ generation })
+    throw new Error('Unexpected timing request')
+  }
+  try {
+    start()
+    await waitFor(() => get('offline-permit').textContent === 'Recheck station access')
+    assert.equal(get('capture-button').disabled, true)
+    get('offline-permit').click()
+    await waitFor(() => get('notice').textContent.includes('authorization changed'))
+    assert.equal(get('capture-button').disabled, true)
+    generation = assignment.generation
+    get('offline-permit').click()
+    await waitFor(() => !get('capture-button').disabled)
+    assert.match(get('permit-status').textContent, /unavailable/)
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false })
+    window.dispatchEvent(new window.Event('offline'))
+    assert.equal(get('capture-button').disabled, true)
+  } finally {
+    window.close()
   }
 })

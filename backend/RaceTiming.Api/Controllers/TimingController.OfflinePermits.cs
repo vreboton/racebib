@@ -37,7 +37,7 @@ public sealed partial class TimingController
     [HttpPost("checkpoints/{checkpointId:guid}/offline-permit")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> IssueOfflinePermit(Guid eventId, Guid checkpointId,
-        [FromServices] StationPermitSigner signer, CancellationToken ct) =>
+        [FromServices] StationPermitSigner signer, CancellationToken ct, [FromQuery] bool verifyOnly = false) =>
         Write(eventId, ct, async item =>
         {
             var grant = await Grants.SingleOrDefaultAsync(x => x.EventId == eventId && x.CheckpointId == checkpointId, ct);
@@ -59,6 +59,7 @@ public sealed partial class TimingController
                 grant.OfflinePolicyRevision, now.ToUnixTimeSeconds(), expiry.ToUnixTimeSeconds());
             if (claims.ExpiresAt <= claims.IssuedAt)
                 return ConflictProblem("offline_window_closed", "This station's timing window is ending.");
+            if (verifyOnly) return Ok(new { grant.Generation });
             var permit = signer.Sign(claims);
             if (permit is null) return StatusCode(503, new ProblemDetails { Title = "Offline permit signing is unavailable." });
 

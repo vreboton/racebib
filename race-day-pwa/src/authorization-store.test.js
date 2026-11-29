@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { IDBFactory } from 'fake-indexeddb'
 import { openCaptureStore, readCapture, saveCapture } from './capture-store.js'
-import { authorizationRevision, installAuthorization, invalidateAuthorization, readAuthorization,
-  reconcileAuthorization, selectAuthorizationAccount, useAuthorization } from './authorization-store.js'
+import { authorizationRevision, confirmOnlineAuthorization, initialDenialFence, installAuthorization, invalidateAuthorization, readAuthorization,
+  reconcileAuthorization, selectAuthorizationAccount, useAuthorization, useOnlineAuthorization } from './authorization-store.js'
 
 const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
 const pin = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
@@ -34,7 +34,7 @@ async function fixture(t) {
   await selectAuthorizationAccount(one, operator, { authenticated: true })
   await reconcileAuthorization(one, operator, [station, another], eligible)
   const install = async (db, signed, assignment = station, wall = now) =>
-    installAuthorization(db, operator, assignment, signed, pin, await authorizationRevision(db, operator, eligible), eligible, wall)
+    installAuthorization(db, operator, assignment, signed, pin, await authorizationRevision(db, operator, eligible), eligible, wall, initialDenialFence)
   assert.equal(await install(one, envelope('initial')), true)
   return { one, two, install }
 }
@@ -157,4 +157,41 @@ test('a late denial for a previous assignment generation preserves the replaceme
   assert.equal((await read(two, replacement)).claims.id, 'new-generation')
   await lateDenial
   assert.equal(await authorizationRevision(two, operator, eligible), revision)
+})
+
+
+test('online captures honor cross-tab denial before the transaction and after restart, until confirmed', async t => {
+  const { one, two } = await fixture(t)
+  let fence = initialDenialFence
+  const onlineCapture = (db, id, assignment = station, readFence = () => fence) =>
+    useOnlineAuthorization(db, operator, assignment, eligible, readFence,
+      { ...crossing(id, assignment), capturedOffline: false })
+  const revision = await authorizationRevision(one, operator, eligible)
+  assert.equal(await onlineCapture(two, 'before'), true)
+  fence = JSON.stringify([null, 'denial'])
+  // The peer attempts a write before the denying tab has even started its IndexedDB transaction.
+  assert.equal(await onlineCapture(two, 'before-denial-commit'), false)
+  const revoke = invalidateAuthorization(one, operator, { station })
+  const stale = onlineCapture(two, 'after-denial-commit', station, () => initialDenialFence)
+  await revoke
+  assert.equal(await stale, false)
+  assert.equal(await confirmOnlineAuthorization(two, operator, station, revision, eligible, fence), false)
+
+  const restart = await openCaptureStore()
+  try {
+    assert.equal(await onlineCapture(restart, 'restart'), false)
+    assert.equal((await readCapture(restart, operator, 'before')).observationId, 'before')
+    for (const id of ['before-denial-commit', 'after-denial-commit', 'restart']) {
+      assert.equal(await readCapture(restart, operator, id), undefined)
+    }
+    const renewed = await authorizationRevision(restart, operator, eligible)
+    assert.equal(await confirmOnlineAuthorization(restart, operator, station, renewed, eligible, fence), true)
+    assert.equal(await onlineCapture(two, 'renewed'), true)
+
+    const replacement = { ...station, generation: 'replacement' }
+    await reconcileAuthorization(two, operator, [replacement], eligible)
+    await invalidateAuthorization(one, operator, { station })
+    assert.equal(await onlineCapture(two, 'new-generation', replacement, () => initialDenialFence), true)
+    assert.equal(await onlineCapture(two, 'old-generation'), false)
+  } finally { restart.close() }
 })
