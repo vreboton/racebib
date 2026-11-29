@@ -591,3 +591,48 @@ test('a build without a pin can recheck online authorization without granting of
     window.close()
   }
 })
+
+
+test('ordinary sign-out revokes the offline permit while a server account denial survives reauthentication', async () => {
+  const { window, get, enableOffline, start } = await operatorFixture()
+  window.navigator.locks = undefined
+  let denied = false
+  let logouts = 0
+  window.fetch = async url => {
+    if (url.endsWith('/timing-clock')) return denied ? new Response(null, { status: 403 }) :
+      json({ serverUtc: new Date().toISOString() })
+    if (url.endsWith('/timing-assignments')) return json([assignment])
+    if (url.endsWith('/auth/login')) return json({ accessToken: 'test', user: { id: 'u' } })
+    if (url.endsWith('/auth/logout')) { logouts += 1; return new Response(null, { status: 204 }) }
+    throw new Error('Unexpected timing request')
+  }
+  const signOut = async () => {
+    const expected = logouts + 1
+    get('logout').click()
+    await waitFor(() => logouts === expected)
+  }
+  const signIn = () => {
+    get('login').dispatchEvent(new window.Event('submit', { cancelable: true }))
+  }
+  try {
+    start()
+    await waitFor(() => !get('capture-button').disabled)
+    await enableOffline()
+    await signOut()
+    signIn()
+    await waitFor(() => !get('login').querySelector('button').disabled &&
+      !get('capture-button').disabled && get('permit-status').textContent.includes('No offline permit'))
+    denied = true
+    get('refresh').click()
+    await waitFor(() => get('notice').textContent.includes('denied checkpoint access'))
+    await signOut()
+    denied = false
+    signIn()
+    await waitFor(() => get('clock').textContent.includes('RaceBib denied station access'))
+    assert.equal(get('capture-button').disabled, true)
+    await enableOffline()
+    await waitFor(() => !get('capture-button').disabled)
+  } finally {
+    window.close()
+  }
+})

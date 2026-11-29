@@ -65,10 +65,16 @@ export function startCheckpoint() {
 
   const denialFenceKey = (operator, station) => 'racebib.checkpoint.denial-fence.' +
     JSON.stringify([operator.user.id, station ? stationKey(station) : null, station?.generation ?? null])
-  const denialFence = (operator, station) => JSON.stringify([
+  const signOutFenceKey = operator => denialFenceKey(operator) + '.sign-out'
+  const onlineDenialFence = (operator, station) => JSON.stringify([
     localStorage.getItem(denialFenceKey(operator)),
     localStorage.getItem(denialFenceKey(operator, station)),
   ])
+
+  const denialFence = (operator, station, onlineFence = onlineDenialFence(operator, station)) => {
+    const signOut = localStorage.getItem(signOutFenceKey(operator))
+    return signOut ? JSON.stringify([onlineFence, signOut]) : onlineFence
+  }
 
   const stationDenied = (station = selectedAssignment()) =>
     Boolean(session && station && deniedStationKey === denialFenceKey(session, station))
@@ -90,7 +96,7 @@ export function startCheckpoint() {
     try {
       const db = await database
       const valid = () => eligible(operator) && selectedAssignment() === station
-      const allowed = await useOnlineAuthorization(db, operator.user.id, station, valid, () => denialFence(operator, station))
+      const allowed = await useOnlineAuthorization(db, operator.user.id, station, valid, () => onlineDenialFence(operator, station))
       if (!valid()) return
       deniedStationKey = allowed || !station.entryOpen ? undefined : denialFenceKey(operator, station)
       updateStatus()
@@ -119,7 +125,7 @@ export function startCheckpoint() {
     const active = session === operator
     if (active) {
       const selected = selectedAssignment()
-      if (selected && (!options.station || (stationKey(selected) === stationKey(options.station) &&
+      if (!options.signOut && selected && (!options.station || (stationKey(selected) === stationKey(options.station) &&
         selected.generation === options.station.generation))) deniedStationKey = denialFenceKey(operator, selected)
       clearingAuthorization += 1
       if (!options.station || (permitView?.claims.generation === options.station.generation &&
@@ -128,7 +134,10 @@ export function startCheckpoint() {
     }
     // A negative-only marker closes the gap before the denial transaction,
     // including when that transaction fails. It cannot establish authority.
-    try { localStorage.setItem(denialFenceKey(operator, options.station), crypto.randomUUID()) }
+    try {
+      const key = options.signOut ? signOutFenceKey(operator) : denialFenceKey(operator, options.station)
+      localStorage.setItem(key, crypto.randomUUID())
+    }
     catch (error) { storageFailure(operator, error) }
     try {
       await invalidateAuthorization(await database, operator.user.id, options)
@@ -148,16 +157,17 @@ export function startCheckpoint() {
     updateStatus()
     try {
       const db = await database
-      const fence = denialFence(operator, assignment)
+      const onlineFence = onlineDenialFence(operator, assignment)
+      const fence = denialFence(operator, assignment, onlineFence)
       const revision = await authorizationRevision(db, operator.user.id, () => eligible(operator))
       if (revision === null) return
       const eligibleResponse = () => eligible(operator) && Boolean(operator.accessToken) && fence === denialFence(operator, assignment)
       const path = checkpointPath(assignment) + '/offline-permit'
       const result = await api(path + (verificationKey ? '' : '?verifyOnly=true'), { operator, body: {}, denialStation: assignment })
       const installed = verificationKey
-        ? await installAuthorization(db, operator.user.id, assignment, result, verificationKey, revision, eligibleResponse, Date.now(), fence)
+        ? await installAuthorization(db, operator.user.id, assignment, result, verificationKey, revision, eligibleResponse, Date.now(), fence, onlineFence)
         : result?.generation === assignment.generation &&
-          await confirmOnlineAuthorization(db, operator.user.id, assignment, revision, eligibleResponse, fence)
+          await confirmOnlineAuthorization(db, operator.user.id, assignment, revision, eligibleResponse, onlineFence)
       if (!installed) throw new Error('Offline authorization changed during issuance. Refresh assignments and request a new permit.')
       if (session === operator) {
         permitView = undefined
@@ -826,7 +836,8 @@ export function startCheckpoint() {
     } else {
       try {
         saved = await useOnlineAuthorization(await database, operator.user.id, row.assignment,
-          () => eligible(operator) && onlineReady(), () => denialFence(operator, row.assignment), row)
+          () => eligible(operator) && onlineReady() && localStorage.getItem(offlineAccountKey) === operator.user.id,
+          () => onlineDenialFence(operator, row.assignment), row)
         if (saved) row.revision = 1
         else if (session === operator) {
           notice('Station authorization changed. The bib has not been recorded.')

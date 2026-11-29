@@ -61,16 +61,20 @@ export function invalidateAuthorization(db, account, { station, signOut = false 
       if ((known && known.generation !== station.generation) ||
         (permit && permit.claims.generation !== station.generation)) return
     }
-    const online = state.online ??= { accountDenied: false, stations: {} }
-    if (station) online.stations[stationKey(station)] = { generation: station.generation }
-    else {
-      online.accountDenied = true
-      online.stations = {}
-    }
+    if (!signOut) markOnlineDenied(state, station)
     clear(state, station)
     save()
     if (signOut && profile?.account === account) activate(null)
   })
+}
+
+function markOnlineDenied(state, station) {
+  const online = state.online ??= { accountDenied: false, stations: {} }
+  if (station) online.stations[stationKey(station)] = { generation: station.generation }
+  else {
+    online.accountDenied = true
+    online.stations = {}
+  }
 }
 
 export function reconcileAuthorization(db, account, assignments, eligible) {
@@ -103,7 +107,7 @@ export function authorizationRevision(db, account, eligible) {
     profile?.account === account && eligible() ? state.revision : null)
 }
 
-export async function installAuthorization(db, account, station, envelope, pin, revision, eligible, wall = Date.now(), denialFence = null) {
+export async function installAuthorization(db, account, station, envelope, pin, revision, eligible, wall = Date.now(), denialFence = null, onlineFence = denialFence) {
   const claims = await verifyStationPermit(envelope, pin, account, station)
   if (!claims) throw new Error('The station could not verify the offline permit.')
   if (wall >= claims.expiresAt * 1000 || Math.abs(wall - claims.issuedAt * 1000) > 120_000) {
@@ -115,7 +119,7 @@ export async function installAuthorization(db, account, station, envelope, pin, 
       !permitMatchesAssignment(claims, account, state.assignments[key])) return false
     const previous = state.permits[key]?.claims ?? state.retired[key]
     if (previous && (claims.id === previous.id || claims.issuedAt < previous.issuedAt)) return false
-    authorizeOnline(state, station, denialFence)
+    authorizeOnline(state, station, onlineFence)
     state.permits[key] = { envelope, claims, denialFence, lastWall: wall, lastVerifiedTime: Math.max(wall, claims.issuedAt * 1000) }
     state.revision += 1
     save()
