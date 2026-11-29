@@ -36,6 +36,7 @@ async function operatorFixture() {
     get: () => (url, options) => {
       const match = /events\/([^/]+)\/timing\/checkpoints\/([^/]+)\/offline-permit$/.exec(url)
       if (!match) return transport(url, options)
+      if (window.offlinePermitResponse) return Promise.resolve(window.offlinePermitResponse)
       if (window.denyOfflinePermit?.()) return Promise.resolve(new Response(
         JSON.stringify({ title: 'Window is closed', code: 'offline_window_closed' }), { status: 409 }))
       const issuedAt = Math.floor(window.Date.now() / 1000)
@@ -488,5 +489,44 @@ test('legacy permits require explicit reissuance, and closed-window denial survi
     assert.doesNotMatch(get('captures').textContent, /Bib 0042/)
   } finally {
     window.close()
+  }
+})
+
+
+test('definitive denial headers revoke authority before a stalled body is consumed', async t => {
+  for (const status of [403, 409]) {
+    await t.test(String(status), async () => {
+      const { window, get, enableOffline, start } = await operatorFixture()
+      window.fetch = async url => {
+        if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
+        if (url.endsWith('/timing-assignments')) return json([assignment])
+        throw new Error('Unexpected timing request')
+      }
+      let stream
+      try {
+        start()
+        await waitFor(() => !get('capture-button').disabled)
+        await enableOffline()
+        window.offlinePermitResponse = new Response(new ReadableStream({
+          start(controller) { stream = controller },
+        }), { status, headers: status === 409 ? { 'RaceBib-Authorization-Denial': 'offline_window_closed' } : {} })
+        get('offline-permit').click()
+        const marker = 'racebib.checkpoint.denial-fence.' + JSON.stringify(['u', 'e:cp', 'grant'])
+        await waitFor(() => window.localStorage.getItem(marker))
+        Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false })
+        window.dispatchEvent(new window.Event('offline'))
+        get('bib').value = '0042'
+        get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+        assert.equal(get('capture-button').disabled, true)
+        assert.equal(get('bib').value, '0042')
+        assert.doesNotMatch(get('captures').textContent, /Bib 0042/)
+      } finally {
+        if (stream) {
+          stream.close()
+          await waitFor(() => get('notice').textContent.includes('HTTP ' + status))
+        }
+        window.close()
+      }
+    })
   }
 })

@@ -146,3 +146,15 @@ test('database version 1 capture evidence survives the authorization store upgra
     assert.equal((await readCapture(upgraded, operator, 'pre-upgrade')).observationId, 'pre-upgrade')
   } finally { upgraded.close() }
 })
+
+test('a late denial for a previous assignment generation preserves the replacement', async t => {
+  const { one, two, install } = await fixture(t)
+  const replacement = { ...station, generation: 'new-grant' }
+  await reconcileAuthorization(one, operator, [replacement, another], eligible)
+  assert.equal(await install(two, envelope('new-generation', replacement), replacement), true)
+  const revision = await authorizationRevision(two, operator, eligible)
+  const lateDenial = invalidateAuthorization(one, operator, { station })
+  assert.equal((await read(two, replacement)).claims.id, 'new-generation')
+  await lateDenial
+  assert.equal(await authorizationRevision(two, operator, eligible), revision)
+})

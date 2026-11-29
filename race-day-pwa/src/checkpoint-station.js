@@ -63,7 +63,7 @@ export function startCheckpoint() {
   }
 
   const denialFenceKey = (operator, station) => 'racebib.checkpoint.denial-fence.' +
-    JSON.stringify([operator.user.id, station ? stationKey(station) : null])
+    JSON.stringify([operator.user.id, station ? stationKey(station) : null, station?.generation ?? null])
   const denialFence = (operator, station) => JSON.stringify([
     localStorage.getItem(denialFenceKey(operator)),
     localStorage.getItem(denialFenceKey(operator, station)),
@@ -110,7 +110,8 @@ export function startCheckpoint() {
     const active = session === operator
     if (active) {
       clearingAuthorization += 1
-      permitView = undefined
+      if (!options.station || (permitView?.claims.generation === options.station.generation &&
+        stationKey(permitView.claims) === stationKey(options.station))) permitView = undefined
       updateStatus()
     }
     // A negative-only marker closes the gap before the denial transaction,
@@ -138,7 +139,7 @@ export function startCheckpoint() {
       const fence = denialFence(operator, assignment)
       const revision = await authorizationRevision(db, operator.user.id, () => eligible(operator))
       if (revision === null) return
-      const envelope = await api(checkpointPath(assignment) + '/offline-permit', { operator, body: {} })
+      const envelope = await api(checkpointPath(assignment) + '/offline-permit', { operator, body: {}, denialStation: assignment })
       const installed = await installAuthorization(db, operator.user.id, assignment, envelope, verificationKey, revision,
         () => eligible(operator) && Boolean(session?.accessToken) && fence === denialFence(operator, assignment), Date.now(), fence)
       if (!installed) throw new Error('Offline authorization changed during issuance. Refresh assignments and request a new permit.')
@@ -148,9 +149,6 @@ export function startCheckpoint() {
         notice()
       }
     } catch (error) {
-      if (error.status === 403 || error.code === 'offline_window_closed' || error.code === 'event_completed') {
-        await denyAuthorization(operator, { station: assignment })
-      }
       if (session === operator) {
         if (error.status === 401) requireAuthentication(operator)
         notice(error.message)
@@ -170,7 +168,7 @@ export function startCheckpoint() {
     el('notice').hidden = !message
   }
 
-  async function api(path, { body, key, operator = session } = {}) {
+  async function api(path, { body, key, operator = session, denialStation, accountProbe = false } = {}) {
     const headers = { Accept: 'application/json' }
     if (operator) headers.Authorization = 'Bearer ' + operator.accessToken
     if (body) headers['Content-Type'] = 'application/json'
@@ -179,8 +177,19 @@ export function startCheckpoint() {
       headers, cache: 'no-store', signal: AbortSignal.timeout(10_000),
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     })
+    const closesStation = code => ['offline_window_closed', 'capture_closed', 'event_completed'].includes(code)
+    const deniedByHeaders = response.status === 403 ||
+      (response.status === 409 && closesStation(response.headers.get('RaceBib-Authorization-Denial')))
+    if (deniedByHeaders && denialStation) await denyAuthorization(operator, { station: denialStation })
+    if (response.status === 403 && accountProbe) {
+      if (session === operator) clearAssignments(operator)
+      await denyAuthorization(operator)
+    }
     const payload = response.status === 204 ? null : await response.json().catch(() => null)
     if (!response.ok) {
+      if (!deniedByHeaders && response.status === 409 && denialStation && closesStation(payload?.code)) {
+        await denyAuthorization(operator, { station: denialStation })
+      }
       const error = new Error(payload?.title || payload?.message || `RaceBib returned HTTP ${response.status}.`)
       error.status = response.status
       error.code = payload?.code
@@ -383,10 +392,10 @@ export function startCheckpoint() {
     try {
       const wall = Date.now()
       const start = performance.now()
-      const result = await api('/me/timing-clock', { operator })
+      const result = await api('/me/timing-clock', { operator, accountProbe: true })
       const elapsed = performance.now() - start
       const next = clockSample(wall, Date.now(), elapsed, result.serverUtc)
-      const available = loadAssignments ? await api('/me/timing-assignments', { operator }) : null
+      const available = loadAssignments ? await api('/me/timing-assignments', { operator, accountProbe: true }) : null
       if (session !== operator) return
       sample = next
       lastProbe = performance.now()
@@ -413,8 +422,6 @@ export function startCheckpoint() {
         notice(error.status === 401 ? 'Session expired. Sign in again to continue pending captures.' : error.message)
         if (error.status === 401) requireAuthentication(operator)
         if (error.status === 403) {
-          clearAssignments(operator)
-          await denyAuthorization(operator)
           notice('RaceBib denied checkpoint access. Contact Race Control. Saved captures remain on this device.')
         }
       }
@@ -459,10 +466,7 @@ export function startCheckpoint() {
     updateStatus()
   }
 
-  async function recordFailure(operator, row, error, phase) {
-    if (error.status === 403 || error.code === 'capture_closed' || error.code === 'event_completed') {
-      await denyAuthorization(operator, { station: row.assignment })
-    }
+  function recordFailure(operator, row, error, phase) {
     const uncertain = !error.status || error.status >= 500 || error.code === 'timing_write_conflict' ||
       error.status === 401 || error.status === 429
     row.nextAttemptAt = uncertain ? Date.now() + retryDelay(row.retryCount + 1) : null
@@ -500,7 +504,7 @@ export function startCheckpoint() {
       return
     }
     try {
-      const result = await api(checkpointPath(row.assignment) + '/registrations?bib=' + encodeURIComponent(row.bib), { operator })
+      const result = await api(checkpointPath(row.assignment) + '/registrations?bib=' + encodeURIComponent(row.bib), { operator, denialStation: row.assignment })
       if (session !== operator) {
         row.state = 'Retry needed'
         await saveAndRender(operator, row)
@@ -510,7 +514,7 @@ export function startCheckpoint() {
       if (!Array.isArray(result.occurrences)) throw new Error('RaceBib did not return checkpoint visits.')
       row.occurrences = result.occurrences
     } catch (error) {
-      await recordFailure(operator, row, error, 'lookup')
+      recordFailure(operator, row, error, 'lookup')
       await saveAndRender(operator, row)
       return
     }
@@ -545,7 +549,7 @@ export function startCheckpoint() {
         row.state = 'Retry needed'
         return
       }
-      const receipt = await api(checkpointPath(row.assignment) + '/observations', { operator, body, key: row.key })
+      const receipt = await api(checkpointPath(row.assignment) + '/observations', { operator, body, key: row.key, denialStation: row.assignment })
       if (receipt?.observationId !== row.observationId || typeof receipt.outcome !== 'string') {
         throw new Error('RaceBib returned an unexpected receipt.')
       }
@@ -556,7 +560,7 @@ export function startCheckpoint() {
       row.state = receipt.outcome === 'Accepted' ? 'Recorded' : 'Recorded · needs review'
       row.message = receipt.outcome === 'Accepted' ? '' : receiptMessage(receipt, row.assignment.timeZoneId ?? 'UTC')
     } catch (error) {
-      await recordFailure(operator, row, error, 'submit')
+      recordFailure(operator, row, error, 'submit')
     }
     await saveAndRender(operator, row)
   }

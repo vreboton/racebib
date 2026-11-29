@@ -54,6 +54,13 @@ function clear(state, station) {
 
 export function invalidateAuthorization(db, account, { station, signOut = false } = {}) {
   return transact(db, account, (state, profile, { save, activate }) => {
+    if (station) {
+      const key = stationKey(station)
+      const known = state.assignments[key]
+      const permit = state.permits[key]
+      if ((known && known.generation !== station.generation) ||
+        (permit && permit.claims.generation !== station.generation)) return
+    }
     clear(state, station)
     save()
     if (signOut && profile?.account === account) activate(null)

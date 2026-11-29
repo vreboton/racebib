@@ -68,10 +68,12 @@ public sealed partial class TimingController(RaceTimingDbContext db, IAuditLogge
         }
     }
 
-    private ObjectResult ConflictProblem(string code, string message) => Conflict(new ProblemDetails
+    private ObjectResult ConflictProblem(string code, string message)
     {
-        Status = 409, Title = message, Extensions = { ["code"] = code }
-    });
+        if (code is "offline_window_closed" or "capture_closed" or "event_completed")
+            Response.Headers["RaceBib-Authorization-Denial"] = code;
+        return Conflict(new ProblemDetails { Status = 409, Title = message, Extensions = { ["code"] = code } });
+    }
 
     private static bool ValidText(string? value, int max) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);
