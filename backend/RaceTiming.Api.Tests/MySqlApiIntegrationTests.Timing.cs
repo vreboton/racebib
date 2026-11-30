@@ -241,6 +241,34 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(earlier.ObservationId, exceptions.GetProperty("items")[0].GetProperty("observationId").GetGuid());
             var emptyExceptions = await manager.GetFromJsonAsync<JsonElement>(path + "/control/exceptions?limit=1&offset=1");
             Assert.Equal(0, emptyExceptions.GetProperty("items").GetArrayLength());
+            using var operationsResponse = await manager.GetAsync(path + "/operations");
+            Assert.Equal(HttpStatusCode.OK, operationsResponse.StatusCode);
+            Assert.True(operationsResponse.Headers.CacheControl?.NoStore);
+            var operations = await operationsResponse.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.InRange(operations.GetProperty("calculatedAtUtc").GetDateTimeOffset(), now, DateTimeOffset.UtcNow);
+            var raceOperations = Assert.Single(operations.GetProperty("races").EnumerateArray());
+            var operationsCounts = raceOperations.GetProperty("counts");
+            Assert.Equal(2, operationsCounts.GetProperty("eligibleStarters").GetInt32());
+            Assert.Equal(1, operationsCounts.GetProperty("started").GetInt32());
+            Assert.Equal(0, operationsCounts.GetProperty("finishers").GetInt32());
+            Assert.Equal(1, operations.GetProperty("exceptions").GetProperty("ambiguous").GetInt32());
+            var aidVisits = raceOperations.GetProperty("checkpoints").EnumerateArray()
+                .Select(x => x.GetProperty("timing")).Where(x => x.GetProperty("checkpointId").GetGuid() == aid).ToArray();
+            Assert.Equal(points[1].Id, aidVisits[0].GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(0, aidVisits[0].GetProperty("acceptedRunners").GetInt32());
+            Assert.Equal(0, aidVisits[0].GetProperty("stillExpected").GetInt32());
+            Assert.Equal(points[2].Id, aidVisits[1].GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(1, aidVisits[1].GetProperty("acceptedRunners").GetInt32());
+
+            var progressPath = path + $"/operations/runners?raceId={race.Id}&waveId={wave.Id}&status=Pending&search=0042&limit=1";
+            var progress = await manager.GetFromJsonAsync<JsonElement>(progressPath);
+            Assert.Equal(1, progress.GetProperty("total").GetInt32());
+            var progressRow = Assert.Single(progress.GetProperty("items").EnumerateArray());
+            Assert.Equal(points[2].Id, progressRow.GetProperty("last").GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(points[3].Id, progressRow.GetProperty("nextExpected").GetProperty("occurrenceId").GetGuid());
+            Assert.Empty((await manager.GetFromJsonAsync<JsonElement>(progressPath + "&offset=1")).GetProperty("items").EnumerateArray());
+            using var forbiddenOperations = await station.GetAsync(path + "/operations");
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenOperations.StatusCode);
             var preview = await manager.GetFromJsonAsync<JsonElement>(path + $"/control/observations/{earlier.ObservationId}/resolution");
             Assert.Equal(2, preview.GetProperty("choices").GetArrayLength());
             Assert.Equal(1, preview.GetProperty("decisions")[0].GetProperty("revision").GetInt32());
@@ -289,6 +317,10 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(existing.OrderBy(x => x.OccurrenceId).Select(x => (x.OccurrenceId, x.ObservationId)),
                 rebuilt.OrderBy(x => x.OccurrenceId).Select(x => (x.OccurrenceId, x.ObservationId)));
             Assert.Equal(2, existing.Count);
+            var corrected = await manager.GetFromJsonAsync<JsonElement>(path + $"/operations?raceId={race.Id}");
+            Assert.Equal(1, corrected.GetProperty("exceptions").GetProperty("rejected").GetInt32());
+            Assert.Equal(0, corrected.GetProperty("races")[0].GetProperty("checkpoints")[2]
+                .GetProperty("timing").GetProperty("acceptedRunners").GetInt32());
             Assert.Contains(existing, x => x.OccurrenceId == points[0].Id && x.ObservationId == start.ObservationId);
             Assert.Contains(existing, x => x.OccurrenceId == points[1].Id);
             Assert.Equal(5, observations.Count);
@@ -342,6 +374,10 @@ public sealed partial class MySqlApiIntegrationTests
             var acceptedBefore = await db.Set<AcceptedTiming>().CountAsync(x => x.EventId == eventId);
             using var completed = await manager.PatchAsJsonAsync($"/api/v1/events/{eventId}/status", new { status = "Completed" });
             Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+            var closedOperations = await manager.GetFromJsonAsync<JsonElement>(path + "/operations");
+            Assert.Equal(0, closedOperations.GetProperty("counts").GetProperty("active").GetInt32());
+            Assert.All(closedOperations.GetProperty("races")[0].GetProperty("checkpoints").EnumerateArray(),
+                x => Assert.Equal(0, x.GetProperty("timing").GetProperty("stillExpected").GetInt32()));
             using var completedPermit = await station.PostAsJsonAsync(permitPath, new { });
             Assert.Equal(HttpStatusCode.Conflict, completedPermit.StatusCode);
             var afterCompletion = await station.GetFromJsonAsync<JsonElement>("/api/v1/me/timing-assignments");
@@ -625,6 +661,10 @@ public sealed partial class MySqlApiIntegrationTests
             var raceResults = path + $"/races/{raceId}/results";
             var individual = raceResults + $"/{runner.Id}";
             var control = path + $"/control/races/{raceId}/runners";
+            using var foreignSummary = await outsider.GetAsync(path + "/operations");
+            using var foreignProgress = await outsider.GetAsync(path + "/operations/runners");
+            Assert.Equal(HttpStatusCode.Forbidden, foreignSummary.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, foreignProgress.StatusCode);
             var classify = control + $"/{runner.Id}/classification";
             using var invalidFinish = await manager.PostAsJsonAsync(classify,
                 new { classification = OfficialClassification.Finished, expectedRevision = 0, reason = "Finish not recorded" });
@@ -693,6 +733,10 @@ public sealed partial class MySqlApiIntegrationTests
             var classified = (await manager.GetFromJsonAsync<JsonElement>(control)).GetProperty("items")[0];
             Assert.Equal("Finished", classified.GetProperty("classification").GetString());
             Assert.False(classified.GetProperty("needsReview").GetBoolean());
+            var officials = await manager.GetFromJsonAsync<JsonElement>(path + "/operations");
+            Assert.Equal(1, officials.GetProperty("counts").GetProperty("finishers").GetInt32());
+            var finishers = await manager.GetFromJsonAsync<JsonElement>(path + "/operations/runners?status=Finished&search=0042");
+            Assert.Equal(1, finishers.GetProperty("total").GetInt32());
 
             await CreatedId(await manager.PostAsJsonAsync(gunPath,
                 new { gunAtUtc = finishAt.AddSeconds(-300).AddTicks(-10), expectedDeclarationId = gun, reason = "Corrected gun" }));
