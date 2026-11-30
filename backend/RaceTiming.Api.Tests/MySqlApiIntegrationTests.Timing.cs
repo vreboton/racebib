@@ -40,7 +40,7 @@ public sealed partial class MySqlApiIntegrationTests
         var points = Enumerable.Range(1, 4).Select(i => new CourseCheckpoint
         {
             CourseId = course.Id, Code = $"P{i}", Name = $"Visit {i}", Sequence = i, DistanceFromStartKm = (i - 1) * 10m / 3m,
-            IsStart = i == 1, IsFinish = i == 4
+            IsStart = i == 1, IsFinish = i == 4, HasCutoff = i == 2, CutoffDurationSeconds = i == 2 ? 3600 : null
         }).ToArray();
         var race = new Race { EventId = eventId, CourseId = course.Id, Name = "Timing", DistanceKm = 10, StartAtUtc = now.UtcDateTime.AddMinutes(-30) };
         var runner = new Runner { OrganizerId = organizer, FirstName = "Synthetic", LastName = "Runner" };
@@ -255,6 +255,12 @@ public sealed partial class MySqlApiIntegrationTests
             var aidVisits = raceOperations.GetProperty("checkpoints").EnumerateArray()
                 .Select(x => x.GetProperty("timing")).Where(x => x.GetProperty("checkpointId").GetGuid() == aid).ToArray();
             Assert.Equal(points[1].Id, aidVisits[0].GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(3600, aidVisits[0].GetProperty("cutoffDurationSeconds").GetInt32());
+            Assert.Equal(JsonValueKind.Null, aidVisits[1].GetProperty("cutoffDurationSeconds").ValueKind);
+            Assert.InRange(aidVisits[0].GetProperty("distanceKm").GetDecimal(), 3.33m, 3.34m);
+            Assert.All(raceOperations.GetProperty("checkpoints").EnumerateArray()
+                .Where(x => x.GetProperty("timing").GetProperty("checkpointId").GetGuid() == aid),
+                x => Assert.Equal("Aid", x.GetProperty("physicalCheckpointName").GetString()));
             Assert.Equal(0, aidVisits[0].GetProperty("acceptedRunners").GetInt32());
             Assert.Equal(0, aidVisits[0].GetProperty("stillExpected").GetInt32());
             Assert.Equal(points[2].Id, aidVisits[1].GetProperty("occurrenceId").GetGuid());

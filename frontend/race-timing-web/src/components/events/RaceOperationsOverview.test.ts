@@ -10,7 +10,7 @@ vi.mock('../../services/raceOperations', () => ({ raceOperationsApi: { summary: 
 const counts = { registered: 65, confirmed: 62, eligibleStarters: 60, started: 48, active: 23, finishers: 20,
   dns: 2, dnf: 3, dq: 1, recordedFinishes: 22 }
 const exceptions = { unresolved: 8, rejected: 2, suspiciousClock: 3, ambiguous: 4, missingExpectedSplits: 7 }
-const race = { raceId: '60k', name: 'Mountain 60K', distanceKm: 60, armed: true, counts, exceptions }
+const race = { raceId: '60k', name: 'Mountain 60K', distanceKm: 60, armed: true, checkpoints: [], counts, exceptions }
 
 beforeEach(() => {
   vi.mocked(raceOperationsApi.summary).mockImplementation(async (eventId, raceId) => ({
