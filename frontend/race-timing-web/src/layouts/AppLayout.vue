@@ -1,6 +1,6 @@
 <template>
   <v-layout class="app-shell">
-    <v-navigation-drawer permanent color="grey-darken-4" width="256">
+    <v-navigation-drawer v-model="drawer" :permanent="!smAndDown" :temporary="smAndDown" color="grey-darken-4" width="256">
       <div class="brand-block">
         <div class="brand-mark">RB</div>
         <div><div class="brand-name">RaceBib</div><div class="brand-caption">RACE OPERATIONS</div></div>
@@ -24,9 +24,10 @@
     </v-navigation-drawer>
     <v-main>
       <v-app-bar flat color="white" border="b">
-        <v-app-bar-title class="text-subtitle-1 font-weight-medium">Race operations workspace</v-app-bar-title>
+        <v-app-bar-nav-icon v-if="smAndDown" aria-label="Open navigation" @click="drawer = !drawer" />
+        <v-app-bar-title class="text-subtitle-1 font-weight-medium"><span class="d-none d-md-inline">Race operations workspace</span><span class="d-md-none">RaceBib</span></v-app-bar-title>
         <v-spacer />
-        <span class="text-body-2 text-medium-emphasis mr-3">{{ auth.user?.displayName || auth.user?.email }}</span>
+        <span class="text-body-2 text-medium-emphasis mr-3 d-none d-md-inline">{{ auth.user?.displayName || auth.user?.email }}</span>
         <v-menu>
           <template #activator="{ props }">
             <v-btn v-bind="props" icon variant="text" class="mr-3">
@@ -48,12 +49,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useDisplay } from 'vuetify'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
+const { smAndDown } = useDisplay()
+const drawer = ref(!smAndDown.value)
+watch(smAndDown, mobile => { drawer.value = !mobile })
+watch(() => router.currentRoute.value.fullPath, () => { if (smAndDown.value) drawer.value = false })
 const initials = computed(() => {
   const label = auth.user?.displayName || auth.user?.email || 'RB'
   return label.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join('')

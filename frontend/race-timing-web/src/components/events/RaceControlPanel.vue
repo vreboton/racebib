@@ -2,27 +2,19 @@
   <div class="mt-4">
     <div class="d-flex align-center justify-space-between flex-wrap ga-2">
       <h2 class="text-h6">Race Control</h2>
-      <v-btn variant="outlined" prepend-icon="mdi-refresh" :disabled="loading" @click="refresh">Refresh</v-btn>
+      <v-btn v-if="tab !== 'overview'" variant="outlined" prepend-icon="mdi-refresh" :disabled="loading" @click="refresh">Refresh</v-btn>
     </div>
-    <v-tabs v-model="tab" aria-label="Race Control">
-      <v-tab value="overview">Overview</v-tab>
-      <v-tab value="setup">Timing Setup</v-tab>
-      <v-tab value="exceptions">Timing Exceptions</v-tab>
-      <v-tab value="runners">Runner Results</v-tab>
-      <v-tab value="audit">Audit History</v-tab>
+    <v-tabs v-model="tab" aria-label="Race Control" class="d-none d-sm-flex">
+      <v-tab v-for="view in views" :key="view.value" :value="view.value">{{ view.title }}</v-tab>
     </v-tabs>
-    <v-alert v-if="error" type="error" variant="tonal" class="mt-4" role="alert">{{ error }}</v-alert>
-    <v-progress-linear v-if="loading" indeterminate class="mt-4" aria-label="Loading Race Control" />
-    <template v-else-if="overview && !error">
+    <v-select v-model="tab" :items="views" label="Race Control view" density="compact"
+      variant="outlined" hide-details class="d-sm-none mt-3" />
+    <RaceOperationsOverview v-if="tab === 'overview'" :event-id="eventId" :zone="zone"
+      @review-exceptions="tab = 'exceptions'" />
+    <v-alert v-else-if="error" type="error" variant="tonal" class="mt-4" role="alert">{{ error }}</v-alert>
+    <v-progress-linear v-else-if="loading" indeterminate class="mt-4" aria-label="Loading Race Control" />
+    <template v-else-if="overview">
       <TimingSetupPanel v-if="tab === 'setup'" :key="eventId" :event-id="eventId" :zone="zone" />
-      <div v-else-if="tab === 'overview'" class="mt-4">
-        <p>{{ overview.actionable }} evidence exceptions · {{ overview.bibConflicts }} bib ownership conflicts</p>
-        <p v-if="!overview.races.length">No races are armed for timing.</p>
-        <v-list v-else density="compact">
-          <v-list-item v-for="race in overview.races" :key="race.raceId" :title="race.name"
-            :subtitle="`${race.registered} frozen registrations · ${race.acceptedVisits} accepted visits · ${race.recordedFinishes} recorded finishes`" />
-        </v-list>
-      </div>
       <template v-else>
         <v-select v-if="tab === 'exceptions'" v-model="kind" :items="exceptionKinds" label="Exception view" class="mt-4" />
         <v-select v-if="tab === 'audit'" v-model="auditKind" :items="auditKinds" label="Decision type" class="mt-4" />
@@ -132,10 +124,16 @@ import { isAxiosError } from 'axios'
 import { getApiError } from '../../services/events'
 import { raceControlApi } from '../../services/raceControl'
 import TimingSetupPanel from './TimingSetupPanel.vue'
+import RaceOperationsOverview from './RaceOperationsOverview.vue'
 import type { EvidenceRow, Overview, Resolution, RunnerRow } from '../../services/raceControl'
 
 const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { zone: 'UTC' })
 const tab = ref('overview')
+const views = [
+  { value: 'overview', title: 'Overview' }, { value: 'setup', title: 'Timing Setup' },
+  { value: 'exceptions', title: 'Timing Exceptions' }, { value: 'runners', title: 'Runner Results' },
+  { value: 'audit', title: 'Audit History' },
+]
 const kind = ref('evidence')
 const auditKind = ref('classification')
 const raceId = ref('')
@@ -162,8 +160,17 @@ const emptyMessage = computed(() => showRunners.value
   : (tab.value === 'audit' ? 'No decisions on this page.' : 'No exceptions on this page.'))
 
 watch([tab, kind, auditKind, raceId], () => { offset.value = 0 })
-watch([tab, kind, auditKind, raceId, offset], () => { if (overview.value) void loadPage() })
-watch(() => props.eventId, () => void refresh(), { immediate: true })
+watch([tab, kind, auditKind, raceId, offset], () => {
+  if (tab.value === 'overview') {
+    request += 1
+    loading.value = false
+  } else if (overview.value) void loadPage()
+  else if (!loading.value) void refresh()
+})
+watch(() => props.eventId, () => {
+  overview.value = undefined
+  if (tab.value !== 'overview') void refresh()
+})
 
 function failure(cause: unknown, fallback: string) {
   if (isAxiosError(cause) && cause.response?.status === 403) return 'You do not have permission to access Race Control.'

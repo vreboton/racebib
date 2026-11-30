@@ -16,6 +16,9 @@ api.interceptors.response.use(
   response => response,
   (error: unknown) => {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
+      const current = sessionStorage.getItem('racebib.accessToken')
+      const sent = error.config?.headers.get('Authorization')
+      if (current && sent !== `Bearer ${current}`) return Promise.reject(error)
       sessionStorage.removeItem('racebib.accessToken')
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.assign('/login')
