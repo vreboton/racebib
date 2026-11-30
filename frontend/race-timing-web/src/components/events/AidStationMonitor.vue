@@ -113,7 +113,8 @@ function rows(races: OperationsRace[]): Row[] {
 }
 const raceOptions = computed(() => [{ title: 'All races', value: '' },
   ...catalog.value.map(race => ({ title: race.name, value: race.raceId }))])
-const available = computed(() => rows(catalog.value.filter(race => !raceId.value || race.raceId === raceId.value)))
+const available = computed(() => rows(snapshot.value?.races ??
+  catalog.value.filter(race => !raceId.value || race.raceId === raceId.value)))
 const stations = computed(() => new Map(available.value.map(row => [row.timing.checkpointId, row.stationName])))
 const stationOptions = computed(() => [{ title: 'All checkpoints', value: '' }, ...Array.from(stations.value, ([value, name]) =>
   ({ title: Array.from(stations.value.values()).filter(x => x === name).length > 1 ? name + ' · ' + value.slice(0, 8) : name, value }))])

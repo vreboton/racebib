@@ -32,7 +32,7 @@ function monitor() {
   const wrapper = shallowMount(AidStationMonitor, {
     props: { eventId: 'event-a', zone: 'Asia/Manila' },
     global: { plugins: [pinia], stubs: {
-      'v-select': { name: 'MonitorSelect', props: ['label'], emits: ['update:modelValue'], template: '<div />' },
+      'v-select': { name: 'MonitorSelect', props: ['label', 'items'], emits: ['update:modelValue'], template: '<div />' },
       'v-btn': { template: '<button><slot /></button>' },
       'v-alert': { template: '<div><slot /></div>' },
       'v-table': { template: '<table><slot /></table>' },
@@ -86,5 +86,27 @@ it('clears protected station selections and rows on denial or account changes', 
   await wrapper.setProps({ eventId: 'event-b' })
   await flushPromises()
   expect(wrapper.text()).toContain('No frozen checkpoint occurrences')
+  wrapper.unmount()
+})
+
+
+it('updates checkpoint filters when polling the selected race discovers newly frozen occurrences', async () => {
+  const unarmed = { ...races[0]!, checkpoints: [] }
+  vi.mocked(raceOperationsApi.summary)
+    .mockResolvedValueOnce({ ...payload('event-a'), races: [unarmed, races[1]!] })
+    .mockResolvedValueOnce({ ...payload('event-a', 'long'), races: [unarmed] })
+  const { wrapper, choose } = monitor()
+  await flushPromises()
+  await choose('Race / distance', 'long')
+  const items = (label: string) => wrapper.findAllComponents({ name: 'MonitorSelect' })
+    .find(control => control.props('label') === label)!.props('items')
+  expect(items('Physical checkpoint')).toHaveLength(1)
+  expect(items('Race occurrence')).toHaveLength(1)
+  await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')
+  await flushPromises()
+  expect(items('Physical checkpoint')).toHaveLength(2)
+  expect(items('Race occurrence')).toHaveLength(3)
+  await choose('Physical checkpoint', 'physical')
+  expect(wrapper.findAll('.details li')).toHaveLength(2)
   wrapper.unmount()
 })

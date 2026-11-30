@@ -28,6 +28,6 @@ The production browser fixture is `frontend/race-timing-web/rehearsal/aid-statio
 
 Production Chromium ran both production bundles with the real API and disposable MySQL 8.4. The 100-runner event had 30K and 60K races, five occurrences per race and shared repeated visits at Ridge Aid. The fixture reconciled displayed counts with the authorized API through accepted crossings, idempotent replay, offline PWA synchronization, DNF and DQ, missing splits, adjudication, completion, transient connection failure, and a real authorization denial. Desktop, tablet and mobile viewports had no page overflow.
 
-Automatic polling measured 15.02 seconds. Fourteen successful operations requests through the loopback browser and proxy had 34.4 ms median and 50.1 ms maximum response time. The browser evidence is synthetic and does not close any Milestone 8 physical acceptance or deployment requirement.
+Automatic polling measured 15.01 seconds. Fourteen successful operations requests through the loopback browser and proxy had 29.0 ms median and 68.5 ms maximum response time. The browser evidence is synthetic and does not close any Milestone 8 physical acceptance or deployment requirement.
 
 [Desktop](evidence/milestone-9-3/desktop.png) · [Tablet](evidence/milestone-9-3/tablet.png) · [Mobile](evidence/milestone-9-3/mobile.png)
