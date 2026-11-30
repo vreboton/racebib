@@ -42,7 +42,10 @@ public sealed partial class TimingController
             return setup is null ? NotFound() : await read(setup);
         });
 
-    private async Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Task<IActionResult>> read)
+    private Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Task<IActionResult>> read) =>
+        ReadRaceControl(eventId, ct, _ => read());
+
+    private async Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Event, Task<IActionResult>> read)
     {
         // MySQL serves every nonlocking SELECT in this transaction from one consistent snapshot.
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
@@ -52,30 +55,38 @@ public sealed partial class TimingController
             !await CanManageTiming(item.OrganizerId, ct))
             return Forbid();
 
-        var result = await read();
+        var result = await read(item);
         await transaction.CommitAsync(ct);
         return result;
     }
 
     private async Task<RegistrationTiming[]> CalculateResults(RaceTimingSetup setup,
-        IReadOnlyList<TimingRosterEntry> entries, CancellationToken ct)
+        IReadOnlyList<TimingRosterEntry> entries, CancellationToken ct) =>
+        await CalculateResults(setup.EventId, [setup], entries, ct, restrictToEntries: true);
+
+    private async Task<RegistrationTiming[]> CalculateResults(Guid eventId, IReadOnlyList<RaceTimingSetup> setups,
+        IReadOnlyList<TimingRosterEntry> entries, CancellationToken ct, bool restrictToEntries, ILookup<Guid, TimingVisit>? frozenVisits = null)
     {
         if (entries.Count == 0) return [];
+        var setupByRace = setups.ToDictionary(x => x.RaceId);
+        var raceIds = setupByRace.Keys.ToArray();
         var ids = entries.Select(x => x.RegistrationId).ToArray();
         var waveIds = entries.Select(x => x.WaveId).OfType<Guid>().Distinct().ToArray();
-        var waves = await db.Set<TimingWave>().AsNoTracking().Where(x => x.RaceId == setup.RaceId && waveIds.Contains(x.WaveId))
-            .ToDictionaryAsync(x => x.WaveId, ct);
-        var declarations = await db.Set<OfficialGunDeclaration>().AsNoTracking().Where(x => x.RaceId == setup.RaceId &&
+        var waves = await db.Set<TimingWave>().AsNoTracking().Where(x => raceIds.Contains(x.RaceId) && waveIds.Contains(x.WaveId))
+            .ToDictionaryAsync(x => (x.RaceId, x.WaveId), ct);
+        var declarations = await db.Set<OfficialGunDeclaration>().AsNoTracking().Where(x => raceIds.Contains(x.RaceId) &&
             (!x.WaveId.HasValue || waveIds.Contains(x.WaveId.Value))).ToListAsync(ct);
-        var visits = await db.Set<TimingVisit>().AsNoTracking().Where(x => x.EventId == setup.EventId && x.RaceId == setup.RaceId)
-            .ToListAsync(ct);
+        var declarationsByWave = declarations.ToLookup(x => (x.RaceId, x.WaveId));
+        var visits = frozenVisits ?? (await db.Set<TimingVisit>().AsNoTracking()
+            .Where(x => x.EventId == eventId && raceIds.Contains(x.RaceId)).ToListAsync(ct)).ToLookup(x => x.RaceId);
+        var visitsByRace = visits.ToDictionary(x => x.Key, x => x.ToArray());
         var decisions = db.Set<TimingDecision>();
         var accepted = await (from slot in db.Set<AcceptedTiming>()
             join observation in db.Set<TimingObservation>() on slot.ObservationId equals observation.Id
             join decision in decisions on new { slot.ObservationId, Revision = slot.DecisionRevision }
                 equals new { decision.ObservationId, decision.Revision }
             join visit in db.Set<TimingVisit>() on new { slot.RaceId, slot.OccurrenceId } equals new { visit.RaceId, visit.OccurrenceId }
-            where slot.EventId == setup.EventId && slot.RaceId == setup.RaceId && ids.Contains(slot.RegistrationId)
+            where slot.EventId == eventId && raceIds.Contains(slot.RaceId) && (!restrictToEntries || ids.Contains(slot.RegistrationId))
             select new
             {
                 slot.RegistrationId,
@@ -85,8 +96,9 @@ public sealed partial class TimingController
                     !decisions.Any(next => next.ObservationId == slot.ObservationId && next.Revision > slot.DecisionRevision))
             }).ToListAsync(ct);
         var evidence = accepted.ToLookup(x => x.RegistrationId, x => x.Evidence);
-        return entries.Select(entry => TimingCalculator.Calculate(setup, entry,
-            entry.WaveId is Guid waveId ? waves.GetValueOrDefault(waveId) : null,
-            declarations, visits, evidence[entry.RegistrationId].ToArray())).ToArray();
+        return entries.Select(entry => TimingCalculator.Calculate(setupByRace[entry.RaceId], entry,
+            entry.WaveId is Guid waveId ? waves.GetValueOrDefault((entry.RaceId, waveId)) : null,
+            declarationsByWave[(entry.RaceId, entry.WaveId)].ToArray(),
+            visitsByRace.GetValueOrDefault(entry.RaceId) ?? [], evidence[entry.RegistrationId].ToArray())).ToArray();
     }
 }
