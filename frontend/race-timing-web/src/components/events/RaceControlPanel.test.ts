@@ -31,14 +31,16 @@ function panel() {
   })
 }
 
-it('shows loading then an empty overview with no armed races', async () => {
-  let deliver!: (data: Awaited<ReturnType<typeof raceControlApi.overview>>) => void
-  vi.mocked(raceControlApi.overview).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
+it('mounts the live overview and opens existing adjudication from it', async () => {
+  vi.mocked(raceControlApi.overview).mockResolvedValue(response({ races: [], actionable: 0, bibConflicts: 0 }))
+  vi.mocked(raceControlApi.exceptions).mockResolvedValue(response({ total: 0, items: [] }))
   const wrapper = panel()
-  expect(wrapper.text()).toContain('Loading Race Control')
-  deliver(response({ races: [], actionable: 0, bibConflicts: 0 }))
+  expect(wrapper.findComponent({ name: 'RaceOperationsOverview' }).exists()).toBe(true)
+  expect(raceControlApi.overview).not.toHaveBeenCalled()
+  wrapper.findComponent({ name: 'RaceOperationsOverview' }).vm.$emit('reviewExceptions')
   await flushPromises()
-  expect(wrapper.text()).toContain('No races are armed for timing.')
+  expect(raceControlApi.exceptions).toHaveBeenCalledWith('e', 'evidence', 0, 25)
+  expect(wrapper.findComponent({ name: 'RaceOperationsOverview' }).exists()).toBe(false)
   wrapper.unmount()
 })
 
@@ -47,6 +49,7 @@ it('distinguishes denied access from a request failure', async () => {
   denied.response = { status: 403 } as AxiosError['response']
   vi.mocked(raceControlApi.overview).mockRejectedValueOnce(denied).mockRejectedValueOnce(new Error('offline'))
   const wrapper = panel()
+  wrapper.findComponent({ name: 'TestTabs' }).vm.$emit('update:modelValue', 'exceptions')
   await flushPromises()
   expect(wrapper.text()).toContain('You do not have permission to access Race Control.')
   await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')

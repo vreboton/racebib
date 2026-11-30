@@ -3,7 +3,7 @@
     <div>
       <div class="eyebrow">EVENT DETAILS</div>
       <h1>{{ event?.name ?? 'Event details' }}</h1>
-      <p>Review event information and manage its lifecycle.</p>
+      <p v-if="managementTab !== 'race-control'">Review event information and manage its lifecycle.</p>
     </div>
     <div class="d-flex flex-wrap ga-2">
       <v-btn variant="outlined" prepend-icon="mdi-arrow-left" to="/events">All events</v-btn>
@@ -14,7 +14,7 @@
   <v-alert v-if="errorMessage" type="error" variant="tonal" class="mt-5">{{ errorMessage }}</v-alert>
   <v-skeleton-loader v-if="loading" type="article, article" class="mt-5" />
   <template v-else-if="event">
-    <v-card border flat rounded="lg" class="mt-5">
+    <v-card v-if="managementTab !== 'race-control'" border flat rounded="lg" class="mt-5">
       <v-card-text class="pa-5">
         <div class="d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="text-body-2 text-medium-emphasis">Event status</div>
@@ -33,7 +33,7 @@
         </v-row>
       </v-card-text>
     </v-card>
-    <v-card v-if="canEdit && transitions.length" border flat rounded="lg" class="mt-5">
+    <v-card v-if="canEdit && transitions.length && managementTab !== 'race-control'" border flat rounded="lg" class="mt-5">
       <v-card-title class="text-subtitle-1">Event lifecycle</v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-4">Only valid next statuses are available for the current stage.</p>
@@ -44,16 +44,18 @@
         </div>
       </v-card-text>
     </v-card>
-    <v-tabs v-model="managementTab" class="mt-5" aria-label="Event management">
+    <v-tabs v-model="managementTab" class="mt-5 d-none d-sm-flex" aria-label="Event management">
       <v-tab v-if="canEdit" value="registrations" id="registrations-tab" aria-controls="registrations">Runner Registrations</v-tab>
       <v-tab value="configuration" id="configuration-tab" aria-controls="configuration">Race Configuration</v-tab>
       <v-tab v-if="canEdit" value="race-control" id="race-control-tab" aria-controls="race-control">Race Control</v-tab>
     </v-tabs>
+    <v-select v-model="managementTab" :items="managementViews" label="Event workspace" density="compact"
+      variant="outlined" hide-details class="d-sm-none mt-5" />
     <section v-if="managementTab === 'registrations'" id="registrations" role="tabpanel" aria-labelledby="registrations-tab">
       <RegistrationPanel :key="event.id" :event-id="event.id" :organizer-id="event.organizerId" :zone="event.timeZoneId" />
     </section>
     <section v-else-if="managementTab === 'race-control'" id="race-control" role="tabpanel" aria-labelledby="race-control-tab">
-      <RaceControlPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
+      <RaceControlPanel :key="`${event.id}:${auth.user?.id ?? ''}`" :event-id="event.id" :zone="event.timeZoneId" />
     </section>
     <section v-else id="configuration" role="tabpanel" aria-labelledby="configuration-tab">
       <RaceConfigurationPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
@@ -82,6 +84,11 @@ const errorMessage = ref('')
 const success = ref(false)
 const changingStatus = ref<EventStatus | null>(null)
 const canEdit = computed(() => Boolean(event.value && auth.canManageOrganizer(event.value.organizerId)))
+const managementViews = computed(() => canEdit.value ? [
+  { value: 'registrations', title: 'Runner Registrations' },
+  { value: 'configuration', title: 'Race Configuration' },
+  { value: 'race-control', title: 'Race Control' },
+] : [{ value: 'configuration', title: 'Race Configuration' }])
 const transitions = computed(() => event.value ? eventStatusTransitions[event.value.status] : [])
 const managementTab = computed({
   get: () => !canEdit.value || route.query.tab === 'configuration' ||
@@ -93,16 +100,22 @@ const managementTab = computed({
   },
 })
 
-watch(() => route.params.id, load, { immediate: true })
+let eventRequest = 0
+watch([() => route.params.id, () => auth.user?.id, () => auth.token], () => {
+  event.value = null
+  void load()
+}, { immediate: true })
 async function load() {
+  const request = ++eventRequest
   loading.value = true
   errorMessage.value = ''
   try {
-    event.value = await eventsApi.get(String(route.params.id))
+    const result = await eventsApi.get(String(route.params.id))
+    if (request === eventRequest) event.value = result
   } catch (error) {
-    errorMessage.value = getApiError(error, 'Unable to load this event.')
+    if (request === eventRequest) errorMessage.value = getApiError(error, 'Unable to load this event.')
   } finally {
-    loading.value = false
+    if (request === eventRequest) loading.value = false
   }
 }
 async function changeStatus(status: EventStatus) {

@@ -71,7 +71,7 @@ public sealed partial class TimingController
                         occurrenceExceptions.GetValueOrDefault(x.OccurrenceId) }) };
             }).ToArray();
 
-            return Ok(new { eventId, raceId, calculatedAtUtc = now, counts = result.Select(x => x.counts).Aggregate(new OperationsCounts(), (a, b) => a + b),
+            return Ok(new { eventId, raceId, eventStatus = item.Status.ToString(), calculatedAtUtc = now, counts = result.Select(x => x.counts).Aggregate(new OperationsCounts(), (a, b) => a + b),
                 exceptions = result.Select(x => x.exceptions).Aggregate(new OperationsExceptions(), (a, b) => a + b), races = result });
         });
 

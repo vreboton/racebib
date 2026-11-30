@@ -375,6 +375,7 @@ public sealed partial class MySqlApiIntegrationTests
             using var completed = await manager.PatchAsJsonAsync($"/api/v1/events/{eventId}/status", new { status = "Completed" });
             Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
             var closedOperations = await manager.GetFromJsonAsync<JsonElement>(path + "/operations");
+            Assert.Equal("Completed", closedOperations.GetProperty("eventStatus").GetString());
             Assert.Equal(0, closedOperations.GetProperty("counts").GetProperty("active").GetInt32());
             Assert.All(closedOperations.GetProperty("races")[0].GetProperty("checkpoints").EnumerateArray(),
                 x => Assert.Equal(0, x.GetProperty("timing").GetProperty("stillExpected").GetInt32()));
