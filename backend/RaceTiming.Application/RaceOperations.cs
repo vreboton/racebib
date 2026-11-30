@@ -26,6 +26,7 @@ public sealed record OperationsProgress(RegistrationTiming Timing, RegistrationS
 }
 
 public sealed record OperationsCheckpoint(Guid OccurrenceId, Guid CheckpointId, int Sequence, string Name,
+    decimal DistanceKm, int? CutoffDurationSeconds,
     int EligibleRunners, int AcceptedRunners, int ExpectedFromPrevious, int StillExpected,
     int WithdrawnBefore, int ExcludedBefore, int MissingSplits, DateTimeOffset? LatestCrossingAtUtc);
 
@@ -68,6 +69,7 @@ public static class RaceOperations
         {
             var count = counts[i];
             return new OperationsCheckpoint(visit.OccurrenceId, visit.CheckpointId, visit.Sequence, visit.Name,
+                visit.DistanceKm, visit.CutoffDurationSeconds,
                 runners.Count, count.Accepted, count.Expected, count.Incoming, count.Withdrawn,
                 count.Excluded, count.Missing, count.Latest);
         }).ToArray();

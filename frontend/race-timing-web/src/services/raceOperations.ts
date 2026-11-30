@@ -22,11 +22,33 @@ export interface OperationsExceptions {
   missingExpectedSplits: number
 }
 
+export interface OperationsCheckpoint {
+  physicalCheckpointName?: string | null
+  unresolvedObservations?: number | null
+  timing: {
+    occurrenceId: string
+    checkpointId: string
+    sequence: number
+    name: string
+    distanceKm?: number | null
+    cutoffDurationSeconds?: number | null
+    eligibleRunners?: number | null
+    acceptedRunners?: number | null
+    expectedFromPrevious?: number | null
+    stillExpected?: number | null
+    withdrawnBefore?: number | null
+    excludedBefore?: number | null
+    missingSplits?: number | null
+    latestCrossingAtUtc?: string | null
+  }
+}
+
 export interface OperationsRace {
   raceId: string
   name: string
   distanceKm: number
   armed: boolean
+  checkpoints: OperationsCheckpoint[]
   counts: OperationsCounts
   exceptions: OperationsExceptions
 }

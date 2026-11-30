@@ -23,6 +23,8 @@ The runner endpoint returns frozen bib and wave ID, operational display name, ra
 - Missing expected splits are missing mandatory occurrences behind accepted downstream progress or an official finish. Observation exceptions use only the latest decision. Invalidated is reported as rejected. Ambiguous, slot conflict, sequence conflict and suspicious clock are unresolved. Occurrence-level exception counts use identified occurrences. Ambiguous observations without a resolved occurrence remain visible at event, race and runner level.
 - Corrections and late synchronization appear on the next read from the authoritative tables. Read models perform no writes. They make no predictive arrival, device connection or unsynchronized queue claims.
 
+Each checkpoint entry also exposes its physical station name, frozen distance from the start, and nullable frozen cutoff duration. These fields are descriptive and do not change occurrence counting.
+
 ## Database design
 
 Read models reuse the existing Race Control authorization and calculation pipeline, with set-based reads across races. Each summary uses a fixed set of event-scoped queries. Registration and exception counts are grouped in MySQL. The summary materializes frozen roster rows and accepted evidence, then tallies the calculated visits in time proportional to the number of frozen runner-occurrence pairs. Runner pages apply filters and the page limit in SQL before loading accepted evidence. Both use the existing accepted-slot, observation, decision and frozen-roster indexes. No migration is required. See the synthetic integration fixture for measured query-plan evidence.

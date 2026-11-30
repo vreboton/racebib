@@ -27,6 +27,9 @@ public sealed partial class TimingController
                 .Where(x => x.EventId == eventId && (!raceId.HasValue || x.RaceId == raceId)).ToListAsync(ct);
             var visits = (await db.Set<TimingVisit>().AsNoTracking()
                 .Where(x => x.EventId == eventId && (!raceId.HasValue || x.RaceId == raceId)).ToListAsync(ct)).ToLookup(x => x.RaceId);
+            var stationIds = visits.SelectMany(x => x).Select(x => x.CheckpointId).Distinct().ToArray();
+            var stations = await db.Set<PhysicalCheckpoint>().AsNoTracking()
+                .Where(x => x.EventId == eventId && stationIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
             var entries = await OperationsEntries(eventId, raceId)
                 .Select(x => new { x.Roster, x.RegistrationStatus, x.Classification }).ToListAsync(ct);
             var timing = await CalculateResults(eventId, setups, entries.Select(x => x.Roster).ToArray(), ct, restrictToEntries: false, frozenVisits: visits);
@@ -67,7 +70,7 @@ public sealed partial class TimingController
                     byOutcome.GetValueOrDefault(TimingOutcome.AmbiguousOccurrence), checkpoints.Sum(x => x.MissingSplits));
                 return new { raceId = race.Id, race.Name, race.DistanceKm, status = race.Status.ToString(),
                     armed = armed.Contains(race.Id), counts, exceptions,
-                    checkpoints = checkpoints.Select(x => new { timing = x, unresolvedObservations =
+                    checkpoints = checkpoints.Select(x => new { timing = x, physicalCheckpointName = stations.GetValueOrDefault(x.CheckpointId), unresolvedObservations =
                         occurrenceExceptions.GetValueOrDefault(x.OccurrenceId) }) };
             }).ToArray();
 

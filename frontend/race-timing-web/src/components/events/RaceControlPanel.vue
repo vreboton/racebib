@@ -2,7 +2,7 @@
   <div class="mt-4">
     <div class="d-flex align-center justify-space-between flex-wrap ga-2">
       <h2 class="text-h6">Race Control</h2>
-      <v-btn v-if="tab !== 'overview'" variant="outlined" prepend-icon="mdi-refresh" :disabled="loading" @click="refresh">Refresh</v-btn>
+      <v-btn v-if="!summaryView" variant="outlined" prepend-icon="mdi-refresh" :disabled="loading" @click="refresh">Refresh</v-btn>
     </div>
     <v-tabs v-model="tab" aria-label="Race Control" class="d-none d-sm-flex">
       <v-tab v-for="view in views" :key="view.value" :value="view.value">{{ view.title }}</v-tab>
@@ -11,6 +11,7 @@
       variant="outlined" hide-details class="d-sm-none mt-3" />
     <RaceOperationsOverview v-if="tab === 'overview'" :event-id="eventId" :zone="zone"
       @review-exceptions="tab = 'exceptions'" />
+    <AidStationMonitor v-else-if="tab === 'stations'" :event-id="eventId" :zone="zone" />
     <v-alert v-else-if="error" type="error" variant="tonal" class="mt-4" role="alert">{{ error }}</v-alert>
     <v-progress-linear v-else-if="loading" indeterminate class="mt-4" aria-label="Loading Race Control" />
     <template v-else-if="overview">
@@ -125,12 +126,14 @@ import { getApiError } from '../../services/events'
 import { raceControlApi } from '../../services/raceControl'
 import TimingSetupPanel from './TimingSetupPanel.vue'
 import RaceOperationsOverview from './RaceOperationsOverview.vue'
+import AidStationMonitor from './AidStationMonitor.vue'
 import type { EvidenceRow, Overview, Resolution, RunnerRow } from '../../services/raceControl'
 
 const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { zone: 'UTC' })
 const tab = ref('overview')
+const summaryView = computed(() => tab.value === 'overview' || tab.value === 'stations')
 const views = [
-  { value: 'overview', title: 'Overview' }, { value: 'setup', title: 'Timing Setup' },
+  { value: 'overview', title: 'Overview' }, { value: 'stations', title: 'Aid Stations' }, { value: 'setup', title: 'Timing Setup' },
   { value: 'exceptions', title: 'Timing Exceptions' }, { value: 'runners', title: 'Runner Results' },
   { value: 'audit', title: 'Audit History' },
 ]
@@ -161,7 +164,7 @@ const emptyMessage = computed(() => showRunners.value
 
 watch([tab, kind, auditKind, raceId], () => { offset.value = 0 })
 watch([tab, kind, auditKind, raceId, offset], () => {
-  if (tab.value === 'overview') {
+  if (summaryView.value) {
     request += 1
     loading.value = false
   } else if (overview.value) void loadPage()
@@ -169,7 +172,7 @@ watch([tab, kind, auditKind, raceId, offset], () => {
 })
 watch(() => props.eventId, () => {
   overview.value = undefined
-  if (tab.value !== 'overview') void refresh()
+  if (!summaryView.value) void refresh()
 })
 
 function failure(cause: unknown, fallback: string) {
