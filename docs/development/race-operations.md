@@ -13,7 +13,7 @@ Base path: `/api/v1/events/{eventId}/timing`
 
 The runner endpoint returns frozen bib and wave ID, operational display name, race, official classification and current registration status, latest accepted progress by route order, next expected occurrence, gun and individual start times, elapsed time at the latest accepted crossing using the configured gun/net basis, accepted finish time where available, missing occurrence IDs, and the count of unresolved observations. Search is a MySQL-collation substring match against bib or name, capped at 100 characters. A missing crossing or unavailable time is represented by null. A race outside the event returns 404. Private contact and payment fields are absent.
 
-For the individual history endpoint and additive runner-list fields, see [Individual runner tracking](runner-tracking.md).
+For the individual history endpoint and additive runner-list fields, see [Individual runner tracking](runner-tracking.md). For observation decisions and receipt activity, see [Timing Health](timing-health.md).
 
 ## Counting rules
 
