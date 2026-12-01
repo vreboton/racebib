@@ -81,16 +81,17 @@ public sealed partial class TimingController
     [HttpGet("operations/runners")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> OperationsRunners(Guid eventId, CancellationToken ct, Guid? raceId = null,
-        Guid? waveId = null, OfficialClassification? status = null, string? search = null, int offset = 0, int limit = 25) =>
+        Guid? waveId = null, OfficialClassification? status = null, string? search = null, int offset = 0, int limit = 25, string? bib = null) =>
         ReadRaceControl(eventId, ct, async item =>
         {
-            if (!GoodPage(offset, limit) || search?.Length > 100 || (status.HasValue && !Enum.IsDefined(status.Value)))
+            if (!GoodPage(offset, limit) || search?.Length > 100 || bib?.Length > 32 || (status.HasValue && !Enum.IsDefined(status.Value)))
                 return BadRequest("Use a valid status, a search up to 100 characters, a nonnegative offset and a limit from 1 to 100.");
             if (raceId.HasValue && !await db.Races.AnyAsync(x => x.EventId == eventId && x.Id == raceId, ct))
                 return NotFound();
             var now = DateTimeOffset.UtcNow;
             var live = item.Status == EventStatus.Live;
             var query = OperationsEntries(eventId, raceId);
+            if (!string.IsNullOrWhiteSpace(bib)) query = query.Where(x => x.Roster.BibNumber == bib.Trim());
             if (waveId.HasValue) query = query.Where(x => x.Roster.WaveId == waveId);
             if (status.HasValue) query = query.Where(x => x.Classification == status);
             if (!string.IsNullOrWhiteSpace(search))
@@ -108,24 +109,50 @@ public sealed partial class TimingController
             var ids = page.Select(x => x.Roster.RegistrationId).ToArray();
             var unresolved = await OperationsOutcomes(eventId, raceId).Where(x => ids.Contains(x.RegistrationId) && x.Outcome != TimingOutcome.Invalidated)
                 .GroupBy(x => x.RegistrationId).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);
-            var items = results.Select((timing, i) =>
-            {
-                var row = page[i];
-                var progress = new OperationsProgress(timing, row.RegistrationStatus, row.Classification);
-                var last = progress.Last;
-                var finish = timing.ProvisionalFinish;
-                var elapsed = timing.ResultsBasis == nameof(TimingBasis.Gun) ? last?.GunElapsedMicroseconds : last?.NetElapsedMicroseconds;
-                return new { timing.RegistrationId, timing.BibNumber,
-                    name = Registration.DisplayName(row.DisplayName, row.FirstName, row.LastName),
-                    row.Roster.RaceId, row.RaceName, timing.WaveId, timing.OfficialGunAtUtc, timing.IndividualStartAtUtc,
-                    classification = row.Classification.ToString(), registrationStatus = row.RegistrationStatus.ToString(),
-                    started = progress.Started, active = live && progress.Active, last = VisitProgress(last), nextExpected = live ? VisitProgress(progress.Next(now)) : null,
-                    elapsedMicroseconds = elapsed >= 0 ? elapsed : null, timing.ResultsBasis, finishAtUtc = finish?.CrossingAtUtc,
-                    missingOccurrenceIds = timing.Visits.Where(progress.IsMissing).Select(x => x.OccurrenceId),
-                    unresolvedObservations = unresolved.GetValueOrDefault(timing.RegistrationId) };
-            });
-            return Ok(new { eventId, raceId, calculatedAtUtc = now, offset, limit, total, items });
+            var items = results.Select((timing, index) =>
+                RunnerProgress(page[index], timing, live, now, unresolved.GetValueOrDefault(timing.RegistrationId))).ToArray();
+            var races = await db.Races.AsNoTracking().Where(x => x.EventId == eventId)
+                .OrderBy(x => x.Name).ThenBy(x => x.Id).Select(x => new { raceId = x.Id, x.Name }).ToListAsync(ct);
+            return Ok(new { eventId, raceId, eventStatus = item.Status.ToString(), calculatedAtUtc = now, offset, limit, total, items, races });
         });
+
+    [HttpGet("operations/runners/{registrationId:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> OperationsRunner(Guid eventId, Guid registrationId, CancellationToken ct) =>
+        ReadRaceControl(eventId, ct, async item =>
+        {
+            var row = await OperationsEntries(eventId, null).SingleOrDefaultAsync(x => x.Roster.RegistrationId == registrationId, ct);
+            if (row is null) return NotFound();
+            var setup = await db.Set<RaceTimingSetup>().AsNoTracking()
+                .SingleAsync(x => x.EventId == eventId && x.RaceId == row.Roster.RaceId, ct);
+            var timing = (await CalculateResults(setup, [row.Roster], ct))[0];
+            var unresolved = await OperationsOutcomes(eventId, row.Roster.RaceId)
+                .Where(x => x.RegistrationId == registrationId && x.Outcome != TimingOutcome.Invalidated)
+                .GroupBy(x => x.OccurrenceId).Select(x => new { OccurrenceId = x.Key, Count = x.Count() }).ToListAsync(ct);
+            var byOccurrence = unresolved.Where(x => x.OccurrenceId.HasValue).ToDictionary(x => x.OccurrenceId!.Value, x => x.Count);
+            var now = DateTimeOffset.UtcNow;
+            return Ok(new { eventId, registrationId, eventStatus = item.Status.ToString(), calculatedAtUtc = now,
+                runner = RunnerProgress(row, timing, item.Status == EventStatus.Live, now, unresolved.Sum(x => x.Count)),
+                unresolvedWithoutOccurrence = unresolved.Where(x => !x.OccurrenceId.HasValue).Sum(x => x.Count),
+                timing.CutoffBasis, visits = timing.Visits.Select(visit => new { timing = visit,
+                    unresolvedObservations = byOccurrence.GetValueOrDefault(visit.OccurrenceId) }) });
+        });
+
+    private static object RunnerProgress(OperationsEntry row, RegistrationTiming timing, bool live, DateTimeOffset now, int unresolved)
+    {
+        var progress = new OperationsProgress(timing, row.RegistrationStatus, row.Classification);
+        var last = progress.Last;
+        var elapsed = timing.ResultsBasis == nameof(TimingBasis.Gun) ? last?.GunElapsedMicroseconds : last?.NetElapsedMicroseconds;
+        return new { timing.RegistrationId, timing.BibNumber,
+            name = Registration.DisplayName(row.DisplayName, row.FirstName, row.LastName),
+            row.Roster.RaceId, row.RaceName, timing.WaveId, row.WaveName, timing.OfficialGunAtUtc, timing.IndividualStartAtUtc,
+            classification = row.Classification.ToString(), registrationStatus = row.RegistrationStatus.ToString(),
+            started = progress.Started, active = live && progress.Active, last = VisitProgress(last),
+            nextExpected = live ? VisitProgress(progress.Next(now)) : null,
+            elapsedMicroseconds = elapsed >= 0 ? elapsed : null, timing.ResultsBasis, finishAtUtc = timing.ProvisionalFinish?.CrossingAtUtc,
+            missingOccurrenceIds = timing.Visits.Where(progress.IsMissing).Select(x => x.OccurrenceId),
+            unresolvedObservations = unresolved };
+    }
 
     private static object? VisitProgress(CalculatedVisit? visit) => visit is null ? null :
         new { visit.OccurrenceId, visit.CheckpointId, visit.Sequence, visit.Name, visit.CrossingAtUtc };
@@ -141,6 +168,8 @@ public sealed partial class TimingController
             select new OperationsEntry
             {
                 Roster = roster, RegistrationStatus = registration.RegistrationStatus, RaceName = race.Name,
+                WaveName = db.Set<StartWave>().Where(x => x.Id == roster.WaveId && x.RaceId == roster.RaceId)
+                    .Select(x => x.Name).FirstOrDefault(),
                 DisplayName = registration.BibDisplayName, FirstName = registration.Runner.FirstName, LastName = registration.Runner.LastName,
                 Classification = decisions.Where(x => x.RegistrationId == roster.RegistrationId && x.RaceId == roster.RaceId)
                     .OrderByDescending(x => x.Revision).Select(x => (OfficialClassification?)x.Classification).FirstOrDefault()
@@ -169,6 +198,7 @@ public sealed partial class TimingController
     {
         public required TimingRosterEntry Roster { get; init; }
         public required string RaceName { get; init; }
+        public string? WaveName { get; init; }
         public string? DisplayName { get; init; }
         public required string FirstName { get; init; }
         public required string LastName { get; init; }

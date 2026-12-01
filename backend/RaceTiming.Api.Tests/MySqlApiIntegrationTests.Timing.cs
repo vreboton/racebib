@@ -272,6 +272,25 @@ public sealed partial class MySqlApiIntegrationTests
             var progressRow = Assert.Single(progress.GetProperty("items").EnumerateArray());
             Assert.Equal(points[2].Id, progressRow.GetProperty("last").GetProperty("occurrenceId").GetGuid());
             Assert.Equal(points[3].Id, progressRow.GetProperty("nextExpected").GetProperty("occurrenceId").GetGuid());
+            Assert.Equal("Wave 1", progressRow.GetProperty("waveName").GetString());
+            var bibMatch = await manager.GetFromJsonAsync<JsonElement>(path + "/operations/runners?bib=0042");
+            Assert.Equal(1, bibMatch.GetProperty("total").GetInt32());
+            Assert.Equal(0, (await manager.GetFromJsonAsync<JsonElement>(path + "/operations/runners?bib=42"))
+                .GetProperty("total").GetInt32());
+            var trackingPath = path + $"/operations/runners/{registration.Id}";
+            using var historyResponse = await manager.GetAsync(trackingPath);
+            Assert.True(historyResponse.Headers.CacheControl?.NoStore);
+            var tracking = await historyResponse.Content.ReadFromJsonAsync<JsonElement>();
+            var historyVisits = tracking.GetProperty("visits").EnumerateArray().Select(x => x.GetProperty("timing")).ToArray();
+            Assert.Equal(points.Select(x => x.Id), historyVisits.Select(x => x.GetProperty("occurrenceId").GetGuid()));
+            Assert.Equal(aid, historyVisits[1].GetProperty("checkpointId").GetGuid());
+            Assert.Equal(aid, historyVisits[2].GetProperty("checkpointId").GetGuid());
+            Assert.Equal(JsonValueKind.Null, historyVisits[1].GetProperty("crossingAtUtc").ValueKind);
+            Assert.Equal(1, tracking.GetProperty("unresolvedWithoutOccurrence").GetInt32());
+            using var deniedHistory = await station.GetAsync(trackingPath);
+            Assert.Equal(HttpStatusCode.Forbidden, deniedHistory.StatusCode);
+            using var wrongEventHistory = await manager.GetAsync($"/api/v1/events/{otherEventId}/timing/operations/runners/{registration.Id}");
+            Assert.Equal(HttpStatusCode.NotFound, wrongEventHistory.StatusCode);
             Assert.Empty((await manager.GetFromJsonAsync<JsonElement>(progressPath + "&offset=1")).GetProperty("items").EnumerateArray());
             using var forbiddenOperations = await station.GetAsync(path + "/operations");
             Assert.Equal(HttpStatusCode.Forbidden, forbiddenOperations.StatusCode);

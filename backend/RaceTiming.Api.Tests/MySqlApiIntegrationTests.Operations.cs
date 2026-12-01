@@ -101,6 +101,9 @@ public sealed partial class MySqlApiIntegrationTests
                 _ = await manager.GetFromJsonAsync<JsonElement>(path + "/runners");
                 var summaryTimes = new List<double>();
                 var pageTimes = new List<double>();
+                var bibTimes = new List<double>();
+                var nameTimes = new List<double>();
+                var historyTimes = new List<double>();
                 for (var sample = 0; sample < 5; sample++)
                 {
                     var elapsed = Stopwatch.StartNew();
@@ -126,7 +129,22 @@ public sealed partial class MySqlApiIntegrationTests
                     pageTimes.Add(elapsed.Elapsed.TotalMilliseconds);
                     Assert.Equal(count, page.GetProperty("total").GetInt32());
                     Assert.Equal(25, page.GetProperty("items").GetArrayLength());
+                    elapsed.Restart();
+                    var bib = await manager.GetFromJsonAsync<JsonElement>(path + "/runners?bib=1000");
+                    bibTimes.Add(elapsed.Elapsed.TotalMilliseconds);
+                    Assert.Equal(1, bib.GetProperty("total").GetInt32());
+                    var id = bib.GetProperty("items")[0].GetProperty("registrationId").GetGuid();
+                    elapsed.Restart();
+                    var name = await manager.GetFromJsonAsync<JsonElement>(path + "/runners?search=Runner%201000");
+                    nameTimes.Add(elapsed.Elapsed.TotalMilliseconds);
+                    Assert.Equal(1, name.GetProperty("total").GetInt32());
+                    elapsed.Restart();
+                    var history = await manager.GetFromJsonAsync<JsonElement>(path + $"/runners/{id}");
+                    historyTimes.Add(elapsed.Elapsed.TotalMilliseconds);
+                    Assert.Equal(id, history.GetProperty("registrationId").GetGuid());
+                    Assert.Equal(3, history.GetProperty("visits").GetArrayLength());
                 }
+                Console.WriteLine($"TRACKING {count}: list {Measure(pageTimes)}; bib {Measure(bibTimes)}; name {Measure(nameTimes)}; detail {Measure(historyTimes)} ms (median/max)");
                 commands.Stop();
                 var plans = await OperationsPlans(db, commands.Commands.Values);
                 Assert.Contains("AcceptedTimings", plans);
@@ -149,6 +167,8 @@ public sealed partial class MySqlApiIntegrationTests
             await db.Set<PhysicalCheckpoint>().Where(x => x.EventId == eventId).ExecuteDeleteAsync();
         }
     }
+
+    private static string Measure(List<double> timings) => $"{timings.Order().ElementAt(2):F1}/{timings.Max():F1}";
 
     private static async Task<string> OperationsPlans(RaceTimingDbContext db, IEnumerable<OperationsCommand> commands)
     {
@@ -196,7 +216,7 @@ public sealed partial class MySqlApiIntegrationTests
         {
             if (notification.Value is not CommandEventData data) return;
             var sql = data.Command.CommandText;
-            if (!sql.Contains("`AcceptedTimings`") &&
+            if (!sql.Contains("`AcceptedTimings`") && !sql.Contains("`TimingRosterEntries`") &&
                 !(sql.Contains("`TimingObservations`") && sql.Contains("GROUP BY"))) return;
             var parameters = data.Command.Parameters.Cast<System.Data.Common.DbParameter>()
                 .Select(x => (x.ParameterName, x.DbType, x.Value)).ToArray();
