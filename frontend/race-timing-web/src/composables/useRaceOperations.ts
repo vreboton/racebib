@@ -1,11 +1,21 @@
 import { isAxiosError } from 'axios'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { raceOperationsApi, type OperationsSummary } from '../services/raceOperations'
+import { raceOperationsApi } from '../services/raceOperations'
 
 type Failure = 'expired' | 'denied' | 'unavailable' | 'transient'
 
-export function useRaceOperations(scope: () => { eventId: string; raceId: string; accountId: string; enabled: boolean }, interval: () => number) {
-  const snapshot = shallowRef<OperationsSummary>()
+interface Scope { eventId: string; raceId: string; accountId: string; enabled: boolean }
+
+export function useRaceOperations(scope: () => Scope, interval: () => number) {
+  return useRaceSnapshot(scope, interval, async (current, signal) => {
+    const data = await raceOperationsApi.summary(current.eventId, current.raceId, signal)
+    return data.eventId === current.eventId && (data.raceId ?? '') === current.raceId ? data : undefined
+  })
+}
+
+export function useRaceSnapshot<S extends Scope, T>(scope: () => S, interval: () => number,
+  load: (scope: S, signal: AbortSignal) => Promise<T | undefined>) {
+  const snapshot = shallowRef<T>()
   const snapshotAge = ref(0)
   const loading = ref(false)
   const failure = ref<Failure>()
@@ -50,9 +60,9 @@ export function useRaceOperations(scope: () => { eventId: string; raceId: string
     controller = request
     loading.value = true
     try {
-      const data = await raceOperationsApi.summary(current.eventId, current.raceId, request.signal)
+      const data = await load(current, request.signal)
       if (request !== controller) return
-      if (data.eventId !== current.eventId || (data.raceId ?? '') !== current.raceId) {
+      if (data === undefined) {
         reset()
         failure.value = 'unavailable'
         return

@@ -72,3 +72,77 @@ export const raceOperationsApi = {
     return data
   },
 }
+
+export interface RunnerVisit {
+  occurrenceId: string
+  sequence: number
+  name: string
+  crossingAtUtc: string | null
+}
+export interface RunnerProgress {
+  registrationId: string
+  bibNumber: string
+  name: string
+  raceId: string
+  raceName: string
+  waveId: string | null
+  waveName: string | null
+  classification: string
+  registrationStatus: string
+  started: boolean
+  active: boolean
+  last: RunnerVisit | null
+  nextExpected: RunnerVisit | null
+  officialGunAtUtc: string | null
+  individualStartAtUtc: string | null
+  elapsedMicroseconds: number | null
+  resultsBasis: 'Gun' | 'Net'
+  finishAtUtc: string | null
+  missingOccurrenceIds: string[]
+  unresolvedObservations: number
+}
+export interface RunnerHistory {
+  eventId: string
+  eventStatus: EventStatus
+  registrationId: string
+  calculatedAtUtc: string
+  runner: RunnerProgress
+  cutoffBasis: string
+  unresolvedWithoutOccurrence: number
+  visits: { unresolvedObservations: number; timing: RunnerVisit & {
+    distanceKm: number
+    gunElapsedMicroseconds: number | null
+    netElapsedMicroseconds: number | null
+    segmentMicroseconds: number | null
+    cutoff: { limitSeconds: number; status: string } | null
+  } }[]
+}
+export interface RunnerPage {
+  eventId: string
+  raceId: string | null
+  eventStatus: EventStatus
+  calculatedAtUtc: string
+  total: number
+  offset: number
+  limit: number
+  races: { raceId: string; name: string }[]
+  items: RunnerProgress[]
+}
+export interface RunnerFilters {
+  raceId?: string
+  bib?: string
+  search?: string
+  status?: string
+  offset: number
+  limit: number
+}
+export const runnerOperationsApi = {
+  async list(eventId: string, params: RunnerFilters, signal: AbortSignal) {
+    const { data } = await api.get<RunnerPage>(`/events/${eventId}/timing/operations/runners`, { params, signal })
+    return data
+  },
+  async detail(eventId: string, registrationId: string, signal: AbortSignal) {
+    const { data } = await api.get<RunnerHistory>(`/events/${eventId}/timing/operations/runners/${registrationId}`, { signal })
+    return data
+  },
+}
