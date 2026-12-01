@@ -236,6 +236,37 @@ public sealed partial class MySqlApiIntegrationTests
             var earlier = lateVisit with { ObservationId = Guid.NewGuid(), OccurrenceId = null, ObservedAtUtc = now.AddMinutes(-3) };
             var ambiguous = await Send(station, stationPath, Guid.NewGuid(), earlier);
             Assert.Equal("AmbiguousOccurrence", ambiguous.Body.GetProperty("outcome").GetString());
+            var healthPath = path + "/operations/timing-health";
+            using (var healthResponse = await manager.GetAsync(healthPath))
+            {
+                var healthBody = await healthResponse.Content.ReadAsStringAsync();
+                Assert.True(healthResponse.IsSuccessStatusCode, healthBody);
+                Assert.True(healthResponse.Headers.CacheControl?.NoStore);
+                var health = JsonSerializer.Deserialize<JsonElement>(healthBody);
+                Assert.Equal(3, health.GetProperty("received").GetInt32());
+                Assert.Equal(2, health.GetProperty("acceptedObservations").GetInt32());
+                Assert.Equal(2, health.GetProperty("acceptedSlots").GetInt32());
+                Assert.Equal(1, health.GetProperty("unresolved").GetInt32());
+                Assert.Equal(0, health.GetProperty("resolved").GetInt32());
+                var issue = Assert.Single(health.GetProperty("items").EnumerateArray());
+                Assert.Equal(earlier.ObservationId, issue.GetProperty("observationId").GetGuid());
+                Assert.Equal(JsonValueKind.Null, issue.GetProperty("occurrenceId").ValueKind);
+                var aidActivity = health.GetProperty("activity").EnumerateArray()
+                    .Single(x => x.GetProperty("checkpointId").GetGuid() == aid);
+                Assert.Equal(2, aidActivity.GetProperty("received").GetInt32());
+                Assert.Equal(device, aidActivity.GetProperty("lastKnownDeviceId").GetGuid());
+                Assert.True(aidActivity.GetProperty("receiptDelaySeconds").GetDouble() >= 0);
+            }
+            var visitHealth = await manager.GetFromJsonAsync<JsonElement>(
+                healthPath + $"?raceId={race.Id}&checkpointId={aid}&occurrenceId={points[2].Id}");
+            Assert.Equal(1, visitHealth.GetProperty("received").GetInt32());
+            Assert.Equal(1, visitHealth.GetProperty("acceptedSlots").GetInt32());
+            Assert.Equal(0, visitHealth.GetProperty("unresolved").GetInt32());
+            var pageHealth = await manager.GetFromJsonAsync<JsonElement>(
+                healthPath + "?outcome=AmbiguousOccurrence&resolved=false&offset=1&limit=1");
+            Assert.Equal(1, pageHealth.GetProperty("total").GetInt32());
+            Assert.Empty(pageHealth.GetProperty("items").EnumerateArray());
+
             var exceptions = await manager.GetFromJsonAsync<JsonElement>(path + "/control/exceptions?limit=1");
             Assert.Equal(1, exceptions.GetProperty("total").GetInt32());
             Assert.Equal(earlier.ObservationId, exceptions.GetProperty("items")[0].GetProperty("observationId").GetGuid());
@@ -333,6 +364,22 @@ public sealed partial class MySqlApiIntegrationTests
             using var invalidate = await manager.PostAsJsonAsync(path + $"/observations/{lateVisit.ObservationId}/resolve",
                 new { expectedRevision = 1, reason = "Wrong visit" });
             Assert.Equal(HttpStatusCode.OK, invalidate.StatusCode);
+            using var forbiddenHealth = await station.GetAsync(healthPath);
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenHealth.StatusCode);
+            using var wrongVisitHealth = await manager.GetAsync(healthPath + $"?raceId={race.Id}&occurrenceId={Guid.NewGuid()}");
+            Assert.Equal(HttpStatusCode.NotFound, wrongVisitHealth.StatusCode);
+            var revisedHealth = await manager.GetFromJsonAsync<JsonElement>(healthPath + "?resolved=true&outcome=Invalidated");
+            Assert.Equal(5, revisedHealth.GetProperty("received").GetInt32());
+            Assert.Equal(confirmedBody.GetProperty("outcome").GetString() == "Accepted" ? 2 : 1,
+                revisedHealth.GetProperty("resolved").GetInt32());
+            Assert.Equal(2, revisedHealth.GetProperty("acceptedSlots").GetInt32());
+            var invalidatedRow = Assert.Single(revisedHealth.GetProperty("items").EnumerateArray());
+            Assert.Equal(lateVisit.ObservationId, invalidatedRow.GetProperty("observationId").GetGuid());
+            Assert.Equal("Wrong visit", invalidatedRow.GetProperty("reason").GetString());
+            var latestAid = revisedHealth.GetProperty("activity").EnumerateArray()
+                .Single(x => x.GetProperty("checkpointId").GetGuid() == aid);
+            Assert.Equal(clock.ObservationId, latestAid.GetProperty("latestReceiptObservationId").GetGuid());
+            Assert.Equal(JsonValueKind.Null, latestAid.GetProperty("receiptDelaySeconds").ValueKind);
 
             var observations = await db.Set<TimingObservation>().Where(x => x.EventId == eventId).ToListAsync();
             var observationIds = observations.Select(x => x.Id).ToArray();

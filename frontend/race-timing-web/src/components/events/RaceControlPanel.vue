@@ -13,6 +13,7 @@
       @review-exceptions="tab = 'exceptions'" />
     <AidStationMonitor v-else-if="tab === 'stations'" :event-id="eventId" :zone="zone" />
     <RunnerTracking v-else-if="tab === 'tracking'" :event-id="eventId" :zone="zone" />
+    <TimingHealth v-else-if="tab === 'health'" :event-id="eventId" :zone="zone" @review-exceptions="openAdjudication" />
     <v-alert v-else-if="error" type="error" variant="tonal" class="mt-4" role="alert">{{ error }}</v-alert>
     <v-progress-linear v-else-if="loading" indeterminate class="mt-4" aria-label="Loading Race Control" />
     <template v-else-if="overview">
@@ -128,14 +129,15 @@ import { raceControlApi } from '../../services/raceControl'
 import TimingSetupPanel from './TimingSetupPanel.vue'
 import RaceOperationsOverview from './RaceOperationsOverview.vue'
 import AidStationMonitor from './AidStationMonitor.vue'
+import TimingHealth from './TimingHealth.vue'
 import RunnerTracking from './RunnerTracking.vue'
 import type { EvidenceRow, Overview, Resolution, RunnerRow } from '../../services/raceControl'
 
 const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { zone: 'UTC' })
 const tab = ref('overview')
-const summaryView = computed(() => tab.value === 'overview' || tab.value === 'stations' || tab.value === 'tracking')
+const summaryView = computed(() => tab.value === 'overview' || tab.value === 'stations' || tab.value === 'tracking' || tab.value === 'health')
 const views = [
-  { value: 'overview', title: 'Overview' }, { value: 'stations', title: 'Aid Stations' }, { value: 'tracking', title: 'Runner Tracking' }, { value: 'setup', title: 'Timing Setup' },
+  { value: 'overview', title: 'Overview' }, { value: 'stations', title: 'Aid Stations' }, { value: 'tracking', title: 'Runner Tracking' }, { value: 'health', title: 'Timing Health' }, { value: 'setup', title: 'Timing Setup' },
   { value: 'exceptions', title: 'Timing Exceptions' }, { value: 'runners', title: 'Runner Results' },
   { value: 'audit', title: 'Audit History' },
 ]
@@ -156,6 +158,10 @@ const exceptionKinds = [
   { title: 'Actionable timing evidence', value: 'evidence' }, { title: 'Bib ownership conflicts', value: 'bib' },
   { title: 'Calculation warnings', value: 'calculation' },
 ]
+function openAdjudication() {
+  kind.value = 'evidence'
+  tab.value = 'exceptions'
+}
 const auditKinds = [{ title: 'Official classifications', value: 'classification' }, { title: 'Observation decisions', value: 'evidence' }]
 const showRunners = computed(() => tab.value === 'runners' || tab.value === 'exceptions' && kind.value === 'calculation')
 const visibleRunners = computed(() => tab.value === 'exceptions' ? runners.value.filter(row => warnings(row).length) : runners.value)

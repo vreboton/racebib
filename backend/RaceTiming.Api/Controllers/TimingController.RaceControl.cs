@@ -8,7 +8,9 @@ namespace RaceTiming.Api.Controllers;
 
 public sealed partial class TimingController
 {
-    private IQueryable<TimingDecision> LatestDecisions => db.Set<TimingDecision>().Where(x =>
+    private IQueryable<TimingDecision> LatestDecisions => Latest(db.Set<TimingDecision>());
+
+    private IQueryable<TimingDecision> Latest(IQueryable<TimingDecision> decisions) => decisions.Where(x =>
         !db.Set<TimingDecision>().Any(next => next.ObservationId == x.ObservationId && next.Revision > x.Revision));
 
     private IQueryable<OfficialRunnerDecision> OfficialDecisions(Guid eventId) =>
@@ -39,11 +41,9 @@ public sealed partial class TimingController
         });
 
     private IQueryable<EvidenceException> Exceptions(Guid eventId) =>
-        from decision in LatestDecisions
+        from decision in Latest(ExceptionDecisions)
         join observation in db.Set<TimingObservation>() on decision.ObservationId equals observation.Id
-        where observation.EventId == eventId &&
-            (decision.Outcome == TimingOutcome.AmbiguousOccurrence || decision.Outcome == TimingOutcome.SlotConflict ||
-             decision.Outcome == TimingOutcome.SequenceConflict || decision.Outcome == TimingOutcome.SuspiciousClock)
+        where observation.EventId == eventId
         select new EvidenceException
         {
             ObservationId = observation.Id, RaceId = observation.RaceId, RegistrationId = observation.RegistrationId,
