@@ -622,13 +622,37 @@ public sealed partial class MySqlApiIntegrationTests
             var stationPath = timing + $"/checkpoints/{location}";
             var generation = await Grant(manager, stationPath, operatorAccount.Id);
             var lookupPath = stationPath + "/registrations?bib=0042";
-            using var firstLookup = await station.GetAsync(lookupPath);
-            Assert.Equal(HttpStatusCode.OK, firstLookup.StatusCode);
-            Assert.Equal(owner, (await firstLookup.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("registrationId").GetGuid());
+            await using (var writer = await db.Database.BeginTransactionAsync())
+            {
+                await db.Events.FromSqlInterpolated($"SELECT * FROM Events WHERE Id = {eventId} FOR UPDATE").ToListAsync();
+                await db.Events.Where(e => e.Id == eventId)
+                    .ExecuteUpdateAsync(update => update.SetProperty(e => e.Status, EventStatus.Completed));
+                await db.Set<CheckpointAssignment>().Where(x =>
+                        x.EventId == eventId && x.CheckpointId == location && x.UserId == operatorAccount.Id)
+                    .ExecuteUpdateAsync(update => update.SetProperty(x => x.Active, false));
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var firstLookup = await station.GetAsync(lookupPath, deadline.Token);
+                Assert.Equal(HttpStatusCode.OK, firstLookup.StatusCode);
+                Assert.Equal(owner, (await firstLookup.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("registrationId").GetGuid());
+                await writer.CommitAsync();
+            }
+            using var revokedLookup = await station.GetAsync(lookupPath);
+            Assert.Equal(HttpStatusCode.Forbidden, revokedLookup.StatusCode);
+            // Set up a pre-existing grant at completion to exercise the lifecycle gate independently.
+            await db.Set<CheckpointAssignment>().Where(x =>
+                    x.EventId == eventId && x.CheckpointId == location && x.UserId == operatorAccount.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(x => x.Active, true));
 
             var input = new TimingController.ObservationInput(Guid.NewGuid(), owner, raceId, "0042",
                 race.Course.Checkpoints.Single(x => x.IsStart).Id, now, Guid.NewGuid(), generation, TimingSource.Manual);
             var key = Guid.NewGuid();
+            var closed = await Send(station, stationPath, key, input);
+            Assert.Equal(HttpStatusCode.Conflict, closed.Status);
+            Assert.Equal("capture_closed", closed.Body.GetProperty("code").GetString());
+            using var closedPermit = await station.PostAsJsonAsync(stationPath + "/offline-permit", new { });
+            Assert.Equal(HttpStatusCode.Conflict, closedPermit.StatusCode);
+            await db.Events.Where(e => e.Id == eventId)
+                .ExecuteUpdateAsync(update => update.SetProperty(e => e.Status, EventStatus.Live));
 
             // Reproduce legacy drift after the successful lookup. The public writes now prevent this state.
             var liveOwner = await db.Registrations.SingleAsync(x => x.Id == owner);
