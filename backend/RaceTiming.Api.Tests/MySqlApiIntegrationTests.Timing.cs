@@ -254,6 +254,9 @@ public sealed partial class MySqlApiIntegrationTests
                 var aidActivity = health.GetProperty("activity").EnumerateArray()
                     .Single(x => x.GetProperty("checkpointId").GetGuid() == aid);
                 Assert.Equal(2, aidActivity.GetProperty("received").GetInt32());
+                Assert.Equal(1, aidActivity.GetProperty("acceptedSlots").GetInt32());
+                Assert.Equal(1, health.GetProperty("activity").EnumerateArray()
+                    .Single(x => x.GetProperty("checkpointId").GetGuid() == gate).GetProperty("acceptedSlots").GetInt32());
                 Assert.Equal(device, aidActivity.GetProperty("lastKnownDeviceId").GetGuid());
                 Assert.True(aidActivity.GetProperty("receiptDelaySeconds").GetDouble() >= 0);
             }
@@ -380,6 +383,11 @@ public sealed partial class MySqlApiIntegrationTests
                 .Single(x => x.GetProperty("checkpointId").GetGuid() == aid);
             Assert.Equal(clock.ObservationId, latestAid.GetProperty("latestReceiptObservationId").GetGuid());
             Assert.Equal(JsonValueKind.Null, latestAid.GetProperty("receiptDelaySeconds").ValueKind);
+            var filteredAid = await manager.GetFromJsonAsync<JsonElement>(healthPath + $"?raceId={race.Id}&checkpointId={aid}");
+            Assert.Equal(latestAid.GetProperty("acceptedSlots").GetInt32(), filteredAid.GetProperty("acceptedSlots").GetInt32());
+            var removedOccurrence = await manager.GetFromJsonAsync<JsonElement>(
+                healthPath + $"?raceId={race.Id}&checkpointId={aid}&occurrenceId={points[2].Id}");
+            Assert.Equal(0, removedOccurrence.GetProperty("acceptedSlots").GetInt32());
 
             var observations = await db.Set<TimingObservation>().Where(x => x.EventId == eventId).ToListAsync();
             var observationIds = observations.Select(x => x.Id).ToArray();
