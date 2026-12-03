@@ -16,7 +16,7 @@ public sealed partial class TimingController
 
     [HttpGet("checkpoints/{checkpointId:guid}/registrations")]
     public Task<IActionResult> ResolveBib(Guid eventId, Guid checkpointId, string bib, CancellationToken ct) =>
-        Write(eventId, ct, async _ =>
+        ReadRaceControl(eventId, ct, async _ =>
         {
             if (!await Grants.AnyAsync(x => x.EventId == eventId && x.CheckpointId == checkpointId, ct)) return Forbid();
             if (BibAllocator.Allocate(new(), [], [bib], out var normalized) is not null || normalized[0] is not string number)

@@ -45,14 +45,15 @@ public sealed partial class TimingController
     private Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Task<IActionResult>> read) =>
         ReadRaceControl(eventId, ct, _ => read());
 
-    private async Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Event, Task<IActionResult>> read)
+    private async Task<IActionResult> ReadRaceControl(Guid eventId, CancellationToken ct, Func<Event, Task<IActionResult>> read,
+        bool manager = true)
     {
         // MySQL serves every nonlocking SELECT in this transaction from one consistent snapshot.
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var item = await db.Events.AsNoTracking().SingleOrDefaultAsync(x => x.Id == eventId, ct);
         if (item is null) return NotFound();
         if (!await ActiveAccount(ct) || !await EnabledEvents.AnyAsync(x => x.Id == eventId, ct) ||
-            !await CanManageTiming(item.OrganizerId, ct))
+            (manager && !await CanManageTiming(item.OrganizerId, ct)))
             return Forbid();
 
         var result = await read(item);
