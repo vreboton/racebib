@@ -344,13 +344,21 @@ export function startCheckpoint() {
     !stationDenied() && (onlineReady() || offlineAllowed()) &&
     selectedAssignment()?.entryOpen === true && !queueFull()
 
+  const stationTimeFormatters = new Map()
+
   function formatStationTime(date, zone, includeDate = false) {
     try {
-      return new Intl.DateTimeFormat(undefined, {
-        ...(includeDate ? { dateStyle: 'medium' } : {}),
-        timeStyle: 'medium',
-        timeZone: zone,
-      }).format(date)
+      const key = includeDate ? zone + ':date-time' : zone + ':time'
+      let formatter = stationTimeFormatters.get(key)
+      if (!formatter) {
+        formatter = new Intl.DateTimeFormat(undefined, {
+          ...(includeDate ? { dateStyle: 'medium' } : {}),
+          timeStyle: 'medium',
+          timeZone: zone,
+        })
+        stationTimeFormatters.set(key, formatter)
+      }
+      return formatter.format(date)
     } catch {
       return date.toISOString()
     }
@@ -703,7 +711,7 @@ export function startCheckpoint() {
       return
     }
     const operator = session
-    const recent = rows.filter(row => row.receipt).slice(0, 30)
+    const recent = recorded.slice(0, 30)
     const pending = rows.filter(row => !row.receipt)
     for (const row of [...pending, ...recent]) {
       const item = document.createElement('li')

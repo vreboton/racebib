@@ -72,8 +72,15 @@ public sealed partial class TimingController
             if (roster is null || roster.RegistrationId != input.RegistrationId || roster.RaceId != input.RaceId ||
                 !string.Equals(roster.BibNumber, bib, StringComparison.OrdinalIgnoreCase))
                 return ConflictProblem("roster_mismatch", "Resolve the bib against the armed timing roster again.");
-            var visits = await Visits(input.RaceId, checkpointId).ToListAsync(ct);
-            if (visits.Count == 0 || input.OccurrenceId.HasValue && visits.All(x => x.OccurrenceId != input.OccurrenceId))
+            // The frozen visit's foreign key guarantees the corresponding event-scoped setup.
+            var station = await (from visit in Visits(input.RaceId, checkpointId)
+                                 join frozenSetup in db.Set<RaceTimingSetup>() on new { visit.RaceId, visit.EventId }
+                                     equals new { frozenSetup.RaceId, frozenSetup.EventId }
+                                 select new { Visit = visit, Setup = frozenSetup }).AsNoTracking().ToListAsync(ct);
+            var selectedVisit = input.OccurrenceId is Guid occurrence
+                ? station.SingleOrDefault(x => x.Visit.OccurrenceId == occurrence)?.Visit
+                : station.Count == 1 ? station[0].Visit : null;
+            if (station.Count == 0 || input.OccurrenceId.HasValue && selectedVisit is null)
                 return NotFound();
             var observation = new TimingObservation
             {
@@ -82,14 +89,13 @@ public sealed partial class TimingController
                 ObservedAtUtc = observed, ReceivedAtUtc = received, ActorUserId = Actor, DeviceId = input.DeviceId,
                 IdempotencyKey = key, AssignmentGeneration = input.AssignmentGeneration, Source = input.Source
             };
-            var selected = input.OccurrenceId ?? (visits.Count == 1 ? visits[0].OccurrenceId : null);
-            var setup = await db.Set<RaceTimingSetup>().SingleAsync(x => x.RaceId == input.RaceId, ct);
+            var setup = station[0].Setup;
             var reasonCode = TimingWindowPolicy.Diagnose(setup.WindowStartUtc, setup.WindowEndUtc, observed, received);
             var outcome = reasonCode is not null
                 ? TimingOutcome.SuspiciousClock
-                : selected is Guid visitId ? await ValidateSlot(observation, visitId, ct) : TimingOutcome.AmbiguousOccurrence;
+                : selectedVisit is not null ? await ValidateSlot(observation, selectedVisit, ct) : TimingOutcome.AmbiguousOccurrence;
             db.Add(observation);
-            var decision = AddDecision(observation, 1, selected, outcome, reasonCode ?? outcome.ToString());
+            var decision = AddDecision(observation, 1, selectedVisit?.OccurrenceId, outcome, reasonCode ?? outcome.ToString());
             return StatusCode(201, Receipt(observation, decision, setup));
         }, manager: false);
     }
@@ -193,8 +199,13 @@ public sealed partial class TimingController
     private async Task<TimingOutcome> ValidateSlot(TimingObservation observation, Guid occurrenceId, CancellationToken ct)
     {
         var visit = await db.Set<TimingVisit>().SingleAsync(x => x.RaceId == observation.RaceId && x.OccurrenceId == occurrenceId, ct);
+        return await ValidateSlot(observation, visit, ct);
+    }
+
+    private async Task<TimingOutcome> ValidateSlot(TimingObservation observation, TimingVisit visit, CancellationToken ct)
+    {
         var slots = db.Set<AcceptedTiming>().Where(x => x.RegistrationId == observation.RegistrationId);
-        if (await slots.AnyAsync(x => x.OccurrenceId == occurrenceId, ct)) return TimingOutcome.SlotConflict;
+        if (await slots.AnyAsync(x => x.OccurrenceId == visit.OccurrenceId, ct)) return TimingOutcome.SlotConflict;
         var incompatible = from slot in slots
             join crossing in db.Set<TimingObservation>() on slot.ObservationId equals crossing.Id
             join other in db.Set<TimingVisit>() on new { slot.RaceId, slot.OccurrenceId } equals new { other.RaceId, other.OccurrenceId }

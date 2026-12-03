@@ -6,9 +6,11 @@ namespace RaceTiming.Api.Controllers;
 
 public sealed partial class TimingController
 {
-    private IQueryable<TimingDecision> ExceptionDecisions => db.Set<TimingDecision>().Where(x =>
-        x.Outcome == TimingOutcome.AmbiguousOccurrence || x.Outcome == TimingOutcome.SlotConflict ||
-        x.Outcome == TimingOutcome.SequenceConflict || x.Outcome == TimingOutcome.SuspiciousClock);
+    private static readonly TimingOutcome[] ExceptionOutcomes =
+        [TimingOutcome.AmbiguousOccurrence, TimingOutcome.SlotConflict, TimingOutcome.SequenceConflict, TimingOutcome.SuspiciousClock];
+
+    private IQueryable<TimingDecision> ExceptionDecisions =>
+        db.Set<TimingDecision>().Where(x => ExceptionOutcomes.Contains(x.Outcome));
 
     [HttpGet("operations/timing-health")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -43,7 +45,7 @@ public sealed partial class TimingController
                          let occurrence = current == TimingOutcome.AmbiguousOccurrence ? null :
                              decision.OccurrenceId ?? observation.ProposedOccurrenceId
                          where !occurrenceId.HasValue || occurrence == occurrenceId
-                         let unresolved = ExceptionDecisions.Any(x => x.ObservationId == observation.Id && x.Revision == decision.Revision)
+                         let unresolved = current.HasValue && ExceptionOutcomes.Contains(current.Value)
                          let wasException = ExceptionDecisions.Any(x => x.ObservationId == observation.Id && x.Revision < decision.Revision)
                          select new { Observation = observation, Decision = decision, Current = current, Occurrence = occurrence,
                              Unresolved = unresolved, Resolved = !unresolved && (wasException || current == TimingOutcome.Invalidated) };
@@ -53,10 +55,15 @@ public sealed partial class TimingController
                     Unresolved = g.Count(x => x.Unresolved), Resolved = g.Count(x => x.Resolved),
 
                     LatestCrossing = g.Max(x => x.Observation.ObservedAtUtc) }).ToListAsync(ct);
+            // Without filters, the slot projection supplies accepted membership. The observation
+            // supplies its physical checkpoint, and the latest decision does not restrict the count.
+            var slotObservations = raceId.HasValue || checkpointId.HasValue || occurrenceId.HasValue
+                ? scoped.Select(row => row.Observation)
+                : observations;
             var slots = await (from slot in db.Set<AcceptedTiming>()
-                join row in scoped on slot.ObservationId equals row.Observation.Id
+                join observation in slotObservations on slot.ObservationId equals observation.Id
                 where slot.EventId == eventId
-                group slot by row.Observation.CheckpointId into g
+                group slot by observation.CheckpointId into g
                 select new { CheckpointId = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.CheckpointId, x => x.Count, ct);
 
             // One ordered lookup per station using the receipt index. The tie-breaker matches the exception page.
@@ -92,10 +99,23 @@ public sealed partial class TimingController
                         lastKnownDeviceId = receipt is not null && receipt.DeviceId != Guid.Empty ? (Guid?)receipt.DeviceId : null };
                 });
 
-            var exceptions = scoped.Where(x => (x.Unresolved || x.Resolved) &&
-                (!outcome.HasValue || x.Current == outcome) &&
-                (!resolved.HasValue || (resolved.Value ? x.Resolved : x.Unresolved)));
-            var total = await exceptions.CountAsync(ct);
+            // Keep the unresolved page driven by event observations even when exceptions are sparse.
+            // Joining on outcome alone lets MySQL start at the unscoped decision table.
+            var allDecisions = db.Set<TimingDecision>();
+            var exceptions = resolved switch
+            {
+                true => scoped.Where(x => x.Resolved && (!outcome.HasValue || x.Current == outcome)),
+                false => from row in scoped
+                         let current = allDecisions.Where(x => x.ObservationId == row.Observation.Id)
+                             .OrderByDescending(x => x.Revision).Select(x => (TimingOutcome?)x.Outcome).FirstOrDefault()
+                         where ExceptionOutcomes.Contains(current ?? TimingOutcome.Accepted) &&
+                             (!outcome.HasValue || current == outcome)
+                         select row,
+                _ => scoped.Where(x => (x.Unresolved || x.Resolved) && (!outcome.HasValue || x.Current == outcome))
+            };
+            // The groups already cover this snapshot and every decision filter.
+            var total = groups.Where(x => !outcome.HasValue || x.Current == outcome)
+                .Sum(x => resolved switch { true => x.Resolved, false => x.Unresolved, _ => x.Unresolved + x.Resolved });
             var page = await exceptions.OrderByDescending(x => x.Observation.ReceivedAtUtc).ThenBy(x => x.Observation.Id)
                 .Skip(offset).Take(limit).ToListAsync(ct);
             var registrations = page.Select(x => x.Observation.RegistrationId).Distinct().ToArray();
