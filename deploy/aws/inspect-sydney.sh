@@ -2,12 +2,12 @@
 # Read-only regional inventory using the operator's existing authorized profile.
 set -euo pipefail
 if [[ $# != 2 || ! "$2" =~ ^i-[a-f0-9]{17}$ ]]; then
-    echo 'Usage: bash deploy/aws/inspect-singapore.sh APPROVED_PROFILE INSTANCE_ID' >&2
+    echo 'Usage: bash deploy/aws/inspect-sydney.sh APPROVED_PROFILE INSTANCE_ID' >&2
     exit 2
 fi
 instance="$2"
-cli=(aws --profile "$1" --region ap-southeast-1 --no-cli-pager --output json)
-echo 'Singapore instance inventory'
+cli=(aws --profile "$1" --region ap-southeast-2 --no-cli-pager --output json)
+echo 'Sydney instance inventory'
 # Stop on authorization denial. Do not retry under a different identity implicitly.
 record=$("${cli[@]}" ec2 describe-instances --instance-ids "$instance" \
     --query 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,State:State.Name,AZ:Placement.AvailabilityZone,Image:ImageId,Architecture:Architecture,Platform:PlatformDetails,VPC:VpcId,Subnet:SubnetId,PublicIPv4:PublicIpAddress,IPv6:NetworkInterfaces[].Ipv6Addresses[].Ipv6Address,Groups:SecurityGroups[].GroupId,Volumes:BlockDeviceMappings[].Ebs.VolumeId,MetadataTokens:MetadataOptions.HttpTokens}')

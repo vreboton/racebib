@@ -28,7 +28,7 @@ jobs:
           bash deploy/pwa/build.sh "$PWD" "$output"
           python3 -B deploy/pwa/release_checkpoint.py pack "$GITHUB_SHA" "$key" "$output" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
           python3 -B deploy/pwa/release_checkpoint.py verify-local "$GITHUB_SHA" "$key" "$output"
-          for script in deploy/aws/inspect-singapore.sh deploy/aws/inspect-racebib-host.sh deploy/pwa/build.sh; do bash -n "$script"; done
+          for script in deploy/aws/inspect-sydney.sh deploy/aws/inspect-racebib-host.sh deploy/pwa/build.sh; do bash -n "$script"; done
       - run: for script in deploy/scripts/*.sh deploy/install-server.sh; do bash -n "$script"; done
       - name: Validate database and production overlays with synthetic values
         env:
