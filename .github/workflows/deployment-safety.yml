@@ -16,6 +16,19 @@ jobs:
       - run: python3 -B -m unittest discover -s deploy/tests -v
       - name: Rehearse HTTPS proxy and Certbot webroot routing in an isolated container
         run: python3 -B deploy/tests/nginx_https_rehearsal.py
+      - name: Rehearse checkpoint HTTPS and API cache policy in an isolated container
+        run: python3 -B deploy/tests/nginx_https_rehearsal.py --checkpoint
+      - name: Verify checkpoint package using a disposable public key
+        run: |
+          set -euo pipefail
+          node --test deploy/tests/checkpoint-browser-contract.test.mjs
+          output=$(mktemp -d)
+          export VITE_OFFLINE_PERMIT_PUBLIC_KEY=$(node -e 'console.log(require("node:crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"}).publicKey.export({type:"spki",format:"der"}).toString("base64url"))')
+          key=$(node deploy/pwa/public-key.mjs)
+          bash deploy/pwa/build.sh "$PWD" "$output"
+          python3 -B deploy/pwa/release_checkpoint.py pack "$GITHUB_SHA" "$key" "$output" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
+          python3 -B deploy/pwa/release_checkpoint.py verify-local "$GITHUB_SHA" "$key" "$output"
+          for script in deploy/aws/inspect-singapore.sh deploy/aws/inspect-racebib-host.sh deploy/pwa/build.sh; do bash -n "$script"; done
       - run: for script in deploy/scripts/*.sh deploy/install-server.sh; do bash -n "$script"; done
       - name: Validate database and production overlays with synthetic values
         env:

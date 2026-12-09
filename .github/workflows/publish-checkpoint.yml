@@ -1,0 +1,62 @@
+name: publish-checkpoint
+run-name: publish checkpoint ${{ inputs.source_sha }} ${{ inputs.key_sha256 }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full source SHA of an immutable RaceBib API/web release
+        required: true
+      public_key:
+        description: Approved checkpoint permit public key (base64url DER SPKI)
+        required: true
+      key_sha256:
+        description: Independently verified SHA-256 of the DER public key
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checkpoint-${{ inputs.source_sha }}-${{ inputs.key_sha256 }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'vreboton/racebib'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify source and stage exact checkpoint tree
+        env:
+          SOURCE: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B deploy/pwa/release_checkpoint.py source "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/checkpoint-source/deploy/pwa" "$RUNNER_TEMP/checkpoint-output"
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$SOURCE" > "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/checkpoint-source" --wildcards '*/race-day-pwa/*'
+          cp deploy/pwa/public-key.mjs "$RUNNER_TEMP/checkpoint-source/deploy/pwa/"
+      - name: Test and build in pinned Linux container
+        env:
+          VITE_OFFLINE_PERMIT_PUBLIC_KEY: ${{ inputs.public_key }}
+        run: bash deploy/pwa/build.sh "$RUNNER_TEMP/checkpoint-source" "$RUNNER_TEMP/checkpoint-output"
+      - name: Package and publish a separate immutable release
+        env:
+          SOURCE: ${{ inputs.source_sha }}
+          KEY_SHA256: ${{ inputs.key_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/checkpoint-output"
+          tag=$(python3 -B deploy/pwa/release_checkpoint.py pack "$SOURCE" "$KEY_SHA256" "$output" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA")
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE" > /dev/null
+          gh release create "$tag" "$output/checkpoint.json" "$output/checkpoint.zip" --verify-tag --draft --latest=false
+          gh release edit "$tag" --draft=false --latest=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.immutable' | grep -qx true

@@ -17,6 +17,7 @@ def run(*command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--openssl", default="openssl")
+    parser.add_argument("--checkpoint", action="store_true")
     args = parser.parse_args()
     name = "racebib-nginx-rehearsal-" + uuid.uuid4().hex[:12]
     with tempfile.TemporaryDirectory(prefix="racebib-nginx-") as temporary:
@@ -30,11 +31,25 @@ def main():
             "-subj", "/CN=" + DOMAIN, "-addext", "subjectAltName=DNS:" + DOMAIN,
             "-keyout", str(cert / "privkey.pem"), "-out", str(cert / "fullchain.pem"))
         template = Path(__file__).resolve().parents[1] / "nginx/racebib-https.conf.example"
+        mounts = []
+        if args.checkpoint:
+            template = template.with_name("racebib-checkpoint.conf.example")
+            site = root / "checkpoint"
+            site.mkdir()
+            (site / "index.html").write_text("checkpoint-shell")
+            (site / "service-worker.js").write_text("checkpoint-worker")
+            policy = root / "access.conf"
+            policy.write_text("allow 127.0.0.1;\ndeny all;\n")
+            mounts = [
+                "--mount", f"type=bind,source={site},target=/opt/racebib/checkpoint/current,readonly",
+                "--mount", f"type=bind,source={policy},target=/etc/nginx/racebib-access.conf,readonly",
+            ]
         config = root / "site.conf"
         # Echo request/proxy headers from a synthetic loopback web service, never an application.
-        config.write_text(template.read_text().replace("__DOMAIN__", DOMAIN) + '''
+        config.write_text(template.read_text().replace("__DOMAIN__", DOMAIN).replace("checkpoint.example.invalid", DOMAIN) + '''
 server {
     listen 127.0.0.1:8080;
+    add_header Cache-Control "public, max-age=3600";
     location / { return 200 "$request_uri|$host|$http_x_forwarded_proto"; }
 }
 ''')
@@ -44,6 +59,7 @@ server {
                 "--mount", f"type=bind,source={config},target=/etc/nginx/conf.d/default.conf,readonly",
                 "--mount", f"type=bind,source={cert},target=/etc/letsencrypt/live/{DOMAIN},readonly",
                 "--mount", f"type=bind,source={root / 'webroot'},target=/var/www/letsencrypt,readonly",
+                *mounts,
                 "--entrypoint", "nginx", IMAGE, "-g", "daemon off;")
             run("docker", "exec", name, "nginx", "-t")
 
@@ -56,6 +72,19 @@ server {
                 if post:
                     command += ["--data", "synthetic-test-body"]
                 return run(*(command + [("https://" + DOMAIN if tls else "http://127.0.0.1") + path]))
+
+            if args.checkpoint:
+                shell = request("/", tls=True)
+                assert shell.startswith("HTTP/1.1 200 ") and shell.endswith("checkpoint-shell"), shell
+                worker = request("/service-worker.js", tls=True)
+                assert "Cache-Control: no-cache" in worker and worker.endswith("checkpoint-worker"), worker
+                assert request("/assets/missing.js", tls=True).startswith("HTTP/1.1 404 ")
+                response = request("/api/v1/events?test=1", tls=True, post=True)
+                assert response.endswith("/api/v1/events?test=1|" + DOMAIN + "|https"), response
+                assert "Cache-Control: no-store" in response and "max-age" not in response, response
+                assert request("/", tls=True, host="untrusted.invalid").startswith("HTTP/1.1 421 ")
+                print("Checkpoint nginx rehearsal passed: trusted TLS, shell, worker, API proxy and cache policy.")
+                return
 
             for attempt in range(30):
                 try:
