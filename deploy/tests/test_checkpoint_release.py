@@ -63,8 +63,6 @@ class CheckpointReleaseTests(unittest.TestCase):
                 return remote
             if path.startswith("/git/ref/"):
                 return {"object": {"type": "commit", "sha": SOURCE}}
-            if path.startswith("/compare/"):
-                return {"status": "ahead"}
             if path.startswith("/contents/"):
                 return {"encoding": "base64", "content": b64encode(checkpoint.build_image().encode()).decode()}
             return run
@@ -72,6 +70,7 @@ class CheckpointReleaseTests(unittest.TestCase):
         run = {"display_title": "wrong source"}
         with (patch.object(checkpoint, "request", side_effect=get),
               patch.object(checkpoint, "verify_release"),
+              patch.object(checkpoint, "verify_main_ancestor") as ancestry,
               patch.object(checkpoint, "verify_run") as verify_run,
               patch.object(checkpoint, "read_asset", return_value=json.dumps(manifest).encode()),
               patch.object(checkpoint, "read_url", return_value=(raw, {}))):
@@ -82,6 +81,7 @@ class CheckpointReleaseTests(unittest.TestCase):
                 checkpoint.verify(tag, KEY)
             run["display_title"] = f"publish checkpoint {SOURCE} {KEY}"
             self.assertEqual(checkpoint.verify(tag, KEY)[0], manifest)
+            ancestry.assert_called_with(manifest["publication"]["workflow_sha"])
             verify_run.assert_called_with(123, 1, "publish-checkpoint.yml", "workflow_dispatch",
                                           PREVIOUS, {"publish"})
 
