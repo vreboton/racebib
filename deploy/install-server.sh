@@ -5,6 +5,8 @@ set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 install -d -o root -g root -m 0755 /opt/racebib /opt/racebib/scripts /opt/racebib/nginx
 install -d -o root -g root -m 0700 /opt/racebib/state /opt/racebib/backups
+# The .NET app user runs with GID 1654. Only grant directory traversal.
+install -d -o root -g 1654 -m 0710 /opt/racebib/offline-permits
 install -o root -g root -m 0644 compose.database.yml compose.production.yml /opt/racebib/
 install -o root -g root -m 0644 deploy/scripts/*.py /opt/racebib/scripts/
 install -o root -g root -m 0755 deploy/scripts/*.sh /opt/racebib/scripts/

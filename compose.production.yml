@@ -18,6 +18,8 @@ services:
       Jwt__Issuer: ${JWT_ISSUER:-RaceBib}
       Jwt__Audience: ${JWT_AUDIENCE:-RaceBib.Clients}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?required}
+      OfflineStationPermits__SigningKeyFile: /run/racebib/offline-permits/signer.pem
+      OfflineStationPermits__Required: ${OFFLINE_PERMITS_REQUIRED:-false}
       Application__BaseUrl: ${APPLICATION_BASE_URL:?required}
       Deployment__AccessMode: ${DEPLOYMENT_ACCESS_MODE:?Set https or restricted-http}
       Email__Smtp__Host: ${SMTP_HOST:-}
@@ -26,6 +28,13 @@ services:
       Email__Smtp__From: ${SMTP_FROM:-}
       Email__Smtp__Username: ${SMTP_USERNAME:-}
       Email__Smtp__Password: ${SMTP_PASSWORD:-}
+    volumes:
+      - type: bind
+        source: ./offline-permits
+        target: /run/racebib/offline-permits
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [database, application]
     depends_on:
       mysql: {condition: service_healthy}
