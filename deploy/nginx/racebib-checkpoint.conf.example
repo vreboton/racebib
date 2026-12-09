@@ -1,0 +1,33 @@
+# Replace checkpoint.example.invalid and provision a trusted certificate before enabling.
+# Include a distinct host-level access policy for the authorized tester network.
+server {
+    listen 443 ssl;
+    server_name checkpoint.example.invalid;
+    ssl_certificate /etc/letsencrypt/live/checkpoint.example.invalid/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/checkpoint.example.invalid/privkey.pem;
+    include /etc/nginx/racebib-access.conf;
+    if ($host != checkpoint.example.invalid) { return 421; }
+
+    root /opt/racebib/checkpoint/current;
+    index index.html;
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location = /service-worker.js {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ =404;
+    }
+}
