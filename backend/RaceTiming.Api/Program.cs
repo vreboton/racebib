@@ -112,6 +112,7 @@ builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<RaceTiming.Api.Services.StationPermitSigner>();
 
 var app = builder.Build();
+_ = app.Services.GetRequiredService<RaceTiming.Api.Services.StationPermitSigner>();
 
 // Explicit one-shot maintenance; never run migrations during normal startup.
 if (args.Contains("--migrate"))

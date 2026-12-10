@@ -21,6 +21,9 @@ test('validates pinned signatures, station scope, generation, policy revision, a
     assert.equal(permit.expiresAt - permit.issuedAt, hours * 3600)
   }
   const valid = issue(24)
+  const wrongPin = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey
+    .export({ type: 'spki', format: 'der' }).toString('base64url')
+  assert.equal(await verifyStationPermit(valid, wrongPin, 'operator', assignment), null)
   const tampered = { ...valid, payload: issue(48).payload }
   assert.equal(await verifyStationPermit(tampered, pin, 'operator', assignment), null)
   assert.equal(await verifyStationPermit(issue(49), pin, 'operator', assignment), null)
