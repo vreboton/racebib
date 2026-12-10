@@ -64,7 +64,7 @@ class Evidence:
                 return None
             return {"object": {"type": "commit", "sha": "b" * 40 if self.wrong_ref else self.source}}
         if path.startswith("/compare/"):
-            return {"status": "ahead"}
+            return {"status": "ahead", "merge_base_commit": {"sha": path.split("/")[2].split("...")[0]}}
         if path.startswith("/actions/workflows/"):
             return {"id": {"build.yml": 1, "deployment-safety.yml": 2, "publish-images.yml": 3,
                            "recover-publication.yml": 4}[path.rsplit("/", 1)[-1]]}

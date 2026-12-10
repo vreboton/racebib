@@ -400,7 +400,7 @@ class ProvenanceTests(unittest.TestCase):
             if path.startswith("/git/ref/"):
                 return {"object": {"type": "commit", "sha": "a" * 40}}
             if path.startswith("/compare/"):
-                return {"status": "ahead"}
+                return {"status": "ahead", "merge_base_commit": {"sha": path.split("/")[2].split("...")[0]}}
             if path.startswith("/actions/workflows/"):
                 return {"id": {"build.yml": 1, "publish-images.yml": 2, "deployment-safety.yml": 3}[path.rsplit("/", 1)[-1]]}
             run_id = int(path.split("/")[3])

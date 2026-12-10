@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from release import (REPO, SHA, SafetyError, canonical, read_asset, read_url, request,
-                     require, sha256, verify_release, verify_run)
+                     require, sha256, verify_main_ancestor, verify_release, verify_run)
 from operations import operation_lock
 
 LIMIT = 32 * 1024 * 1024
@@ -94,8 +94,7 @@ def verify(tag, expected_key):
     publication = manifest["publication"]
     revision = publication["workflow_sha"]
     require(SHA.fullmatch(revision), "Invalid publisher revision")
-    comparison = request(f"/compare/{revision}...main")
-    require(comparison and comparison.get("status") in ("ahead", "identical"), "Untrusted publisher revision")
+    verify_main_ancestor(revision)
     build = request(f"/contents/deploy/pwa/build-image.txt?ref={revision}")
     require(build and build.get("encoding") == "base64", "Missing pinned build definition")
     require(base64.b64decode(build["content"]).decode().strip() == manifest.get("build_image"),
