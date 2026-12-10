@@ -20,6 +20,7 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?required}
       OfflineStationPermits__SigningKeyFile: /run/racebib/offline-permits/signer.pem
       OfflineStationPermits__Required: ${OFFLINE_PERMITS_REQUIRED:-false}
+      OfflineStationPermits__ExpectedKeySha256: ${OFFLINE_PERMITS_EXPECTED_KEY_SHA256:-}
       Application__BaseUrl: ${APPLICATION_BASE_URL:?required}
       Deployment__AccessMode: ${DEPLOYMENT_ACCESS_MODE:?Set https or restricted-http}
       Email__Smtp__Host: ${SMTP_HOST:-}
