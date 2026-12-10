@@ -104,6 +104,17 @@ def request(path, *, method="GET", data=None, binary=False):
         raise SafetyError("GitHub API unavailable or invalid; no state was accepted") from None
 
 
+def verify_main_ancestor(source):
+    require(isinstance(source, str) and SHA.fullmatch(source), "Invalid ancestry source")
+    # GitHub supplies the comparison-wide merge base on every page, but includes
+    # the potentially large changed-file list only on the first page.
+    comparison = request(f"/compare/{source}...main?per_page=1&page=2")
+    require(isinstance(comparison, dict) and comparison.get("status") in ("ahead", "identical")
+            and isinstance(comparison.get("merge_base_commit"), dict)
+            and comparison["merge_base_commit"].get("sha") == source,
+            "Source is not a verified ancestor of main")
+
+
 def require_jobs(jobs, required):
     for name in required:
         matches = [job for job in jobs if job.get("name") == name]
@@ -125,8 +136,7 @@ def verify_run(run_id, attempt, workflow, event, source, required, *, publishing
     if recovery:
         require(run.get("display_title") == "recover publication " + source, "Recovery source identity mismatch")
         require(SHA.fullmatch(run.get("head_sha", "")), "Invalid recovery workflow revision")
-        comparison = request(f"/compare/{run['head_sha']}...main")
-        require(comparison and comparison.get("status") in ("ahead", "identical"), "Untrusted recovery code revision")
+        verify_main_ancestor(run["head_sha"])
     elif not publishing:
         require(run.get("head_sha") == source, "Build source SHA mismatch")
     else:
@@ -186,8 +196,7 @@ def verify_source_tag(source, tag):
     ref = request("/git/ref/tags/" + tag)
     require(ref and ref.get("object", {}).get("type") == "commit" and ref["object"]["sha"] == source,
             "Release tag is not the expected lightweight source tag")
-    comparison = request(f"/compare/{source}...main")
-    require(comparison and comparison.get("status") in ("ahead", "identical"), "Source is not an ancestor of main")
+    verify_main_ancestor(source)
 
 
 def verify_checks(manifest):
