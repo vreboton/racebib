@@ -2,9 +2,11 @@
   "Version": "2012-10-17",
   "Statement": [
     {"Effect": "Allow", "Action": "ssm:SendCommand", "Resource": [
-      "arn:aws:ssm:REGION:ACCOUNT_ID:document/RaceBib-DeployVerifiedRelease",
+      "arn:aws:ssm:REGION:ACCOUNT_ID:document/RaceBib-DeployApprovedRelease",
       "arn:aws:ec2:REGION:ACCOUNT_ID:instance/INSTANCE_ID"
     ]},
-    {"Effect": "Allow", "Action": "ssm:GetCommandInvocation", "Resource": "*"}
+    {"Effect": "Allow", "Action": "ssm:DescribeDocument", "Resource": "arn:aws:ssm:REGION:ACCOUNT_ID:document/RaceBib-DeployApprovedRelease"},
+    {"Effect": "Allow", "Action": ["ssm:DescribeInstanceInformation", "ssm:GetCommandInvocation"], "Resource": "*",
+     "Condition": {"StringEquals": {"aws:RequestedRegion": "REGION"}}}
   ]
 }

@@ -1,6 +1,6 @@
 # RaceBib AWS EC2 deployment and recovery
 
-Milestone 2.4.3 uses the [Windows local deployment controller](windows-local-deployment.md), with explicit local operator authorization and restricted SSH. No self-hosted runner is registered. The SSM workflow is retained but inactive; GitHub production approval authorizes only the separate approval-test workflow, not local deployment. Existing engine, backup, schema, maintenance and rollback safeguards remain mandatory.
+Production application deployment can use the [owner-enabled GitHub Actions SSM workflow](github-actions-ssm.md) after its prerequisites are verified. The [Windows local deployment controller](windows-local-deployment.md) remains available with separate local authorization and restricted SSH. Both paths use the same engine, backup, schema, maintenance and rollback safeguards.
 
 RaceBib is under active development. This system prepares controlled staging/production-readiness deployment; it does not certify the race timing platform. No AWS resources, deployment, or GitHub settings are changed by adding these files.
 

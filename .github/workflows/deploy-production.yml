@@ -1,4 +1,4 @@
-name: deploy-production-manual-INACTIVE-SSM
+name: deploy-production-manual
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +8,11 @@ on:
       release_tag:
         description: Optional explicit immutable recovery tag for this source SHA
         required: false
+      mode:
+        description: Validate prerequisites without submission, or deploy an approved release
+        type: choice
+        options: [validate, deploy]
+        default: validate
       verify_external_https:
         description: Probe HTTPS only when this runner is already permitted by production ingress policy
         type: boolean
@@ -21,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.event_name == 'disabled_ssm_transport' # Impossible with workflow_dispatch-only trigger; inactive history.
+    if: github.ref == 'refs/heads/main' && github.repository == 'vreboton/racebib'
     environment: production
     timeout-minutes: 80
     permissions:
@@ -30,38 +35,50 @@ jobs:
       packages: read
       id-token: write
     runs-on: ubuntu-latest
+    env:
+      INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+      DOCUMENT_SHA256: ${{ vars.AWS_SSM_DOCUMENT_SHA256 }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      AWS_REGION: ap-southeast-2
+      DEPLOY_MODE: ${{ inputs.mode }}
+      DEPLOY_ENABLED: ${{ vars.RACEBIB_SSM_DEPLOY_ENABLED }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Verify immutable manifest, source, attempts and both publishing jobs
+      - name: Validate configuration and production protection before AWS credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B deploy/scripts/ssm_deploy.py config
+      - name: Verify immutable release and both live GHCR digests
         env:
           GH_TOKEN: ${{ github.token }}
           GHCR_TOKEN: ${{ github.token }}
           GHCR_USERNAME: ${{ github.actor }}
           SOURCE: ${{ inputs.source_sha }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: python3 -B deploy/scripts/release.py verify "$SOURCE" --release-tag "$RELEASE_TAG"
+        run: python3 -I -B deploy/scripts/local_verify.py "$SOURCE" --release-tag "$RELEASE_TAG" > "$RUNNER_TEMP/racebib-release.json"
       - uses: aws-actions/configure-aws-credentials@ff717079ee2060e4bcee96c4779b553acc87447c # v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          aws-region: ap-southeast-2
           role-duration-seconds: 7200
           role-session-name: racebib-${{ github.run_id }}-${{ github.run_attempt }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
           unset-current-credentials: true
+      - name: Verify target registration and pinned SSM document
+        run: python3 -B deploy/scripts/ssm_deploy.py preflight
       - name: Invoke restricted SSM document and await terminal result
         id: remote
+        if: inputs.mode == 'deploy'
         env:
           SOURCE: ${{ inputs.source_sha }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-          INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
-          DOCUMENT_NAME: RaceBib-DeployVerifiedRelease
-          DOCUMENT_SHA256: ${{ vars.AWS_SSM_DOCUMENT_SHA256 }}
-        run: python3 -B deploy/scripts/ssm_deploy.py
+        run: python3 -B deploy/scripts/ssm_deploy.py submit
       - name: Verify external HTTPS availability from an authorized runner
         id: external
-        if: inputs.verify_external_https
+        if: inputs.mode == 'deploy' && inputs.verify_external_https
         run: |
           set -euo pipefail
           status=$(curl --fail --silent --show-error --proto '=https' --max-time 30 --output /dev/null --write-out '%{http_code}' https://racebib.vreboton.com/health)
@@ -69,13 +86,14 @@ jobs:
       - name: Report outcome
         if: always()
         env:
+          MODE: ${{ inputs.mode }}
           RESULT: ${{ job.status }}
           REMOTE: ${{ steps.remote.outputs.remote_command || 'not-confirmed' }}
           HOST_STATE: ${{ steps.remote.outputs.host_state || 'not-confirmed' }}
           EXTERNAL: ${{ steps.external.outcome }}
         run: |
           {
-            echo "Deployment job: $RESULT"
+            echo "Production $MODE job: $RESULT"
             echo "Remote SSM command: $REMOTE; host release state: $HOST_STATE; external HTTPS probe: $EXTERNAL"
             echo 'A skipped external probe means availability was not verified from this runner. Restricted HTTPS ingress is intentional; verify from the trusted IP. External failure does not undo a verified deployment. Never automatically retry, change ingress, clear maintenance state, or roll back. After uncertain remote outcomes inspect the command and host before retrying.'
           } >> "$GITHUB_STEP_SUMMARY"
