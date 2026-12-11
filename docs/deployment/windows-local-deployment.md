@@ -1,6 +1,6 @@
-# Milestone 2.4.3 — Windows local deployment controller
+# Milestone 2.4.3 â€” Windows local deployment controller
 
-This controller runs interactively from the trusted Windows 11 PC checkout at `D:\xtrail\racebib`. It is not a GitHub Actions runner. Do not register or install a runner/service, create runner tokens or allow PR code to run on this PC. GitHub-hosted build/MySQL/frontend CI, immutable image publishing and `test-production-approval.yml` remain unchanged. The old SSM workflow is retained with its original steps and permissions but an impossible event condition: it accepts only `workflow_dispatch`, while its job requires `disabled_ssm_transport`, which GitHub never supplies for that trigger. It is explicitly named `INACTIVE-SSM`; no AWS call/job is executed. SSM scripts/templates are preserved for a separately reviewed future account upgrade.
+This controller runs interactively from the trusted Windows 11 PC checkout at `D:\xtrail\racebib`. Keep it off GitHub Actions runners. The [GitHub Actions SSM workflow](github-actions-ssm.md) is a separate owner-enabled transport using the same deployment engine. GitHub production approval authorizes only its protected workflow and has no authority over the local controller.
 
 ## Actual interfaces inspected and setup blockers
 

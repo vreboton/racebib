@@ -112,10 +112,8 @@ class LocalControllerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertEqual(log.read().strip(), "True")
 
-    def test_ssm_workflow_is_archived_without_runner_or_controller_dispatch(self):
+    def test_github_workflow_does_not_dispatch_the_local_controller(self):
         workflow = (ROOT / ".github/workflows/deploy-production.yml").read_text()
-        self.assertIn("INACTIVE-SSM", workflow)
-        self.assertIn("github.event_name == 'disabled_ssm_transport'", workflow)
         self.assertIn("ssm_deploy.py", workflow)
         self.assertNotIn("self-hosted", workflow)
         self.assertNotIn("Invoke-RaceBibDeployment", workflow)
