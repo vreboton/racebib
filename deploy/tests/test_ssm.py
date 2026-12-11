@@ -191,13 +191,18 @@ class SsmTests(unittest.TestCase):
 
     def test_protection_requires_reviewers_no_bypass_and_main_only(self):
         policy = {"protected_branches": False, "custom_branch_policies": True}
-        review = {"type": "required_reviewers", "reviewers": [{"id": 1}], "prevent_self_review": True}
+        owner = {"type": "User", "reviewer": {"id": 1, "login": "vreboton"}}
+        review = {"type": "required_reviewers", "reviewers": [owner], "prevent_self_review": False}
         environment = {"can_admins_bypass": False, "protection_rules": [review], "deployment_branch_policy": policy}
         branches = {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]}
         cases = [(environment, branches, True), (None, branches, False),
                  (dict(environment, can_admins_bypass=True), branches, False),
                  (dict(environment, protection_rules=[]), branches, False),
-                 (dict(environment, protection_rules=[dict(review, prevent_self_review=False)]), branches, False),
+                 (dict(environment, protection_rules=[dict(review, prevent_self_review=True)]), branches, False),
+                 (dict(environment, protection_rules=[dict(review, reviewers=[])]), branches, False),
+                 (dict(environment, protection_rules=[dict(review, reviewers=[{"type": "Team", "reviewer": {"login": "vreboton"}}])]), branches, False),
+                 (dict(environment, protection_rules=[dict(review, reviewers=[{"type": "User", "reviewer": {"login": "other"}}])]), branches, False),
+                 (dict(environment, protection_rules=[dict(review, reviewers=[owner, owner])]), branches, False),
                  (environment, dict(branches, total_count=2), False),
                  (environment, dict(branches, branch_policies=[{"name": "main", "type": "tag"}]), False),
                  (environment, None, False)]

@@ -71,8 +71,12 @@ def verify_protection():
     if not environment or environment.get("can_admins_bypass") is not False:
         raise RuntimeError("Production must disallow administrator bypass")
     reviewers = [rule for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"]
-    if len(reviewers) != 1 or not reviewers[0].get("reviewers") or reviewers[0].get("prevent_self_review") is not True:
-        raise RuntimeError("Production must require independent reviewers and prevent self-review")
+    if len(reviewers) != 1 or [
+            (reviewer.get("type"), reviewer.get("reviewer", {}).get("login"))
+            for reviewer in reviewers[0].get("reviewers", [])] != [("User", "vreboton")]:
+        raise RuntimeError("Production must require explicit approval from vreboton as the sole reviewer")
+    if reviewers[0].get("prevent_self_review") is not False:
+        raise RuntimeError("Production must allow vreboton to approve an owner-requested run")
     if environment.get("deployment_branch_policy") != {"protected_branches": False, "custom_branch_policies": True}:
         raise RuntimeError("Production must use a custom main-only branch policy")
     policies = request("/environments/production/deployment-branch-policies")

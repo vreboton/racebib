@@ -27,4 +27,4 @@ In deploy/scripts/ssm_deploy.py use a separate version-1 SSM document and fixed 
 Changing deploy-production.yml's old trigger alone leaves approval configuration, managed-node enrollment and host installation unchecked. EC2 inventory showed no attached profile and AWS denied SSM and IAM metadata reads under the available principal.
 
 ## Watch out
-Required reviewers can coexist with self-review. Validate reviewer settings, bypass and exact branch policy before requesting AWS credentials. A command success requires matching immutable release evidence, and a lost result requires inspection before any retry.
+The owner approved a single-maintainer model because the repository has no independent requester. Require an explicit approval by vreboton, allow owner self-review, disallow bypass, and validate the exact main branch rule before requesting AWS credentials. A command success requires matching immutable release evidence, and a lost result requires inspection before any retry.
