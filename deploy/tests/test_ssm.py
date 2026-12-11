@@ -267,9 +267,17 @@ class SsmTests(unittest.TestCase):
         self.assertEqual(set(read["Action"]), {"ssm:GetCommandInvocation", "ssm:DescribeInstanceInformation"})
         self.assertEqual(read["Condition"], {"StringEquals": {"aws:RequestedRegion": "REGION"}})
         trust = json.loads((ROOT / "deploy/aws/github-trust.json").read_text())
-        condition = trust["Statement"][0]["Condition"]["StringEquals"]
+        statement, = trust["Statement"]
+        self.assertEqual(statement["Action"], "sts:AssumeRoleWithWebIdentity")
+        self.assertEqual(statement["Principal"], {
+            "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"})
+        self.assertEqual(set(statement["Condition"]), {"StringEquals"})
+        condition = statement["Condition"]["StringEquals"]
+        self.assertEqual(set(condition), {"token.actions.githubusercontent.com:aud",
+                                          "token.actions.githubusercontent.com:sub"})
+        self.assertEqual(condition["token.actions.githubusercontent.com:aud"], "sts.amazonaws.com")
         self.assertEqual(condition["token.actions.githubusercontent.com:sub"],
-                         "repo:vreboton/racebib:environment:production")
+                         "repo:vreboton@3586646/racebib@1439519085:environment:production")
 
 
 if __name__ == "__main__":
