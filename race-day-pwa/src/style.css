@@ -1,25 +1,93 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; background: #edf3ef; color: #102923; }
-.station-shell { max-width: 48rem; padding: 1.25rem; margin: auto; }
-header { border-bottom: 2px solid #1b5c45; margin-bottom: 1rem; }
-small { letter-spacing: .16em; font-weight: 700; }
-h1 { font-size: clamp(1.6rem, 6vw, 2.5rem); margin: 0 0 .75rem; }
-h2 { font-size: 1.2rem; }
-form, li { background: white; border: 1px solid #bccdc3; padding: 1rem; border-radius: .6rem; margin: 1rem 0; }
+.v-application { background: #eef4f1; color: #102923; font: 1rem/1.4 system-ui, sans-serif; }
+.station-shell {
+  position: relative;
+  max-width: 62rem;
+  margin: auto;
+  padding: .75rem clamp(.75rem, 3vw, 1.5rem) max(1rem, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+header, .actions, .badges { display: flex; align-items: center; gap: .6rem; }
+header { min-height: 48px; padding-right: 52px; }
+small { letter-spacing: .12em; color: #12634b; font-weight: 800; }
+h1, h2, h3 { line-height: 1.2; }
+h1 { font-size: clamp(1rem, 4.1vw, 1.35rem); }
+h2 { font-size: 1.15rem; }
+h3 { margin: 1rem 0 .5rem; font-size: 1rem; }
+p { font-size: .875rem; margin: .32rem 0; }
+p:empty { display: none; }
+#shell-status, #bib-hint, #queue-summary { font-size: .78rem; color: #435e53; }
+#login, #capture, .summary, #captures li, #setup {
+  color: #102923;
+  background: white;
+  border: 1px solid #c8d8d0;
+  border-radius: .9rem;
+  padding: .9rem;
+}
+#login { max-width: 27rem; margin: 1rem auto; }
 label { display: block; font-weight: 650; }
-input, select, button { min-height: 48px; font: inherit; border-radius: .4rem; padding: .55rem .75rem; }
-input, select { width: 100%; border: 1px solid #587267; background: white; margin: .25rem 0 .75rem; color: inherit; }
-#bib { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
-.station-shell button { border: 1px solid #124c38; background: #124c38; color: white; cursor: pointer; margin: .25rem .4rem .25rem 0; }
+input, select, button { min-height: 48px; font: inherit; border-radius: .55rem; padding: .55rem .75rem; }
+input, select { width: 100%; min-width: 0; border: 1px solid #587267; background: white; margin: .25rem 0 .75rem; color: inherit; }
+.station-shell button {
+  background: #12573f;
+  color: white;
+  cursor: pointer;
+  font-weight: 650;
+  touch-action: manipulation;
+}
+.station-shell button:active:not(:disabled) { background: #063b2e; color: white; }
 button:disabled { opacity: .55; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #00826c; outline-offset: 2px; }
-p { margin: .4rem 0; overflow-wrap: anywhere; }
-#notice, .warning { background: #fff0c4; color: #4a3200; padding: .7rem; border-radius: .4rem; }
-ul { padding: 0; list-style: none; }
-.actions { display: flex; flex-wrap: wrap; }
-
-
-.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem; margin: .65rem 0; }
-.station-shell .keypad button { min-height: 52px; margin: 0; background: #e4f0e9; color: #102923; font-weight: 700; }
-.station-shell .record { width: 100%; min-height: 58px; margin: .5rem 0 0; font-weight: 700; }
+#settings { display: grid; place-items: center; position: absolute; top: .75rem; right: clamp(.75rem, 3vw, 1.5rem); }
+#setup { margin: auto; width: min(29rem, 95vw); max-height: 92vh; max-height: 92dvh; overflow: auto; overscroll-behavior: contain; }
+#setup::backdrop { background: #061d19a8; }
+.actions { position: sticky; top: -.9rem; background: white; justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid #c8d8d0; }
+.station-shell #logout { background: white; color: #993322; border: 1px solid; margin-top: .75rem; }
+#notice, .warning { background: #fff0c4; color: #4a3200; padding: .6rem; border-radius: .5rem; }
+.station-info { background: #0b382f; color: white; border-radius: .9rem; padding: .65rem .9rem; }
+.station-info h2 { font-size: 1.45rem; }
+#event-name { margin: 0; color: #c5e6d7; font-weight: 600; }
+.badges { flex-wrap: wrap; margin: .45rem 0; gap: .4rem; }
+.badges span { padding: .18rem .6rem; border-radius: 2rem; font-weight: 700; background: #ffe7ae; color: #523807; font-size: .83rem; }
+.badges .valid { color: #093728; background: #b2f3d6; }
+#clock, #station-time { font-size: .8rem; margin-bottom: 0; }
+#station-time, #latest, .counts, #bib { font-variant-numeric: tabular-nums; }
+.timing-grid, #capture, .keypad, .counts { display: grid; gap: .55rem; }
+.timing-grid { margin: .7rem 0 1.25rem; align-items: start; }
+.timing-grid > *, .entry, .keypad button { min-width: 0; }
+#bib { font-size: 2.1rem; line-height: 1; font-weight: 750; text-align: center; border: 2px solid #12634b; margin-bottom: 0; padding: .3rem; }
+.keypad, .counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.station-shell .keypad button { background: #e4f0e9; color: #102923; font-size: 1.25rem; padding: .3rem; }
+.station-shell .record { min-height: 60px; font-weight: 750; font-size: 1.2rem; }
+.summary h2 { font-size: .87rem; color: #435e53; }
+#latest { font-weight: 650; font-size: 1rem; }
+.counts { margin: .8rem 0; text-align: center; gap: .3rem; }
+.counts div { background: #eef4f1; border-radius: .5rem; padding: .4rem 0; }
+.counts div:last-child { color: #704600; background: #fff1cf; }
+.counts dt { font-size: .8rem; }
+.counts dd { font-size: 1.55rem; line-height: 1.2; font-weight: 750; }
+#sync-now { width: 100%; background: white; color: #12573f; border: 2px solid; padding-inline: .45rem; }
+#sync-now:active:not(:disabled) { background: #12573f; color: white; }
+#captures { padding: 0; list-style: none; }
+#captures li { margin: .6rem 0; }
+#captures button { margin: .3rem .3rem 0 0; }
+#captures summary { cursor: pointer; padding: .5rem 0; }
+@media (min-width: 22rem) and (max-width: 39.99rem), (orientation: landscape) and (max-height: 34rem) {
+  .summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
+  .summary h2, .summary p { grid-column: 1 / -1; margin: 0; }
+  .counts { margin: 0; }
+}
+@media (min-width: 40rem) {
+  .timing-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  .station-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .6rem; }
+  .badges { grid-column: 2; grid-row: 1 / span 2; }
+  #station-time, #clock { grid-column: 1 / -1; }
+}
+@media (orientation: landscape) and (max-height: 34rem) {
+  .timing-grid { grid-template-columns: 1fr; }
+  #capture { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+  .keypad { grid-column: 2; grid-row: 1 / span 2; gap: .25rem; }
+  .station-info { padding: .45rem .75rem; }
+  #capture { padding: .55rem; }
+}

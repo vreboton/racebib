@@ -1,5 +1,9 @@
 # Offline checkpoint capture
 
+Open **Checkpoint setup** with the settings gear. It opens automatically when the station needs an assignment. Check the displayed server address, refresh assignments, choose the event and checkpoint, and obtain or renew the offline permit before disconnecting. The app uses the API on its own origin. Select **Done** to return to timing. Changing stations does not move earlier observations. Completed events disappear from setup after an assignment refresh.
+
+The counters include all stations for the signed-in account on this device. A crossing counts as synchronized only after a matching server receipt. A receipt may still require Race Control review. Unacknowledged records remain pending, including records that need operator action. If the browser temporarily denies Web Locks, restore access and tap **Sync now** to retry without closing the app. Never clear site data to recover synchronization.
+
 Sign in on the checkpoint device while connected. Select the assigned event and checkpoint, verify that capture is enabled, and wait for the app to report that it is available offline. Record a synthetic crossing only in a rehearsal event. The bib field clears after the local database commits. The queue distinguishes locally saved evidence, bib lookup, visit selection, synchronization, server receipts, timing exceptions, and captures that require operator action.
 
 ## Application shell

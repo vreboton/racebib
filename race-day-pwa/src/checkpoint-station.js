@@ -40,6 +40,29 @@ export function startCheckpoint() {
   let forceRequested = false
   let lockRequestFailed = false
   let draining = false
+  let showSyncResult = false
+  let prompted = false
+  const setup = el('setup')
+  el('server').textContent = new URL('/api/v1', location.origin).href
+  function openSetup() {
+    if (setup.open || !session) return
+    if (setup.showModal) setup.showModal()
+    else setup.setAttribute('open', '')
+  }
+  function closeSetup() {
+    if (!setup.open) return
+    if (setup.close) setup.close()
+    else setup.removeAttribute('open')
+  }
+  function checkSetup() {
+    if (selectedAssignment()) prompted = false
+    else if (!prompted && session?.accessToken) {
+      prompted = true
+      openSetup()
+    }
+  }
+  el('settings').addEventListener('click', openSetup)
+  el('done').addEventListener('click', closeSetup)
 
   const syncSupported = () => !lockRequestFailed && typeof navigator.locks?.request === 'function'
   const canSync = () => syncSupported() && storageReady && !storageFailed && onlineReady()
@@ -190,8 +213,10 @@ export function startCheckpoint() {
   }
 
   function notice(message = '') {
-    el('notice').textContent = message
-    el('notice').hidden = !message
+    for (const id of ['notice', 'setup-notice']) {
+      el(id).textContent = message
+      el(id).hidden = !message
+    }
   }
 
   async function api(path, { body, key, operator = session, denialStation, accountProbe = false } = {}) {
@@ -243,6 +268,10 @@ export function startCheckpoint() {
   }
 
   async function setSession(operator, authenticated = false) {
+    closeSetup()
+    prompted = false
+    showSyncResult = false
+    el('sync-status').textContent = ''
     storageReady = false
     storageFailed = false
     el('bib').value = ''
@@ -289,6 +318,7 @@ export function startCheckpoint() {
       el('storage-status').textContent = 'Captures are stored on this device. Clearing site data removes them. The browser may also reclaim storage.'
       render()
       await refreshPermit()
+      if (session === operator && !navigator.onLine) checkSetup()
       void requestPersistence(operator)
     } catch (error) {
       storageFailure(operator, error)
@@ -392,6 +422,11 @@ export function startCheckpoint() {
     el('capture-button').disabled = !canCapture()
     const online = onlineReady()
     const connection = online ? 'Online' : navigator.onLine && session?.accessToken ? 'Reconnecting' : 'Offline'
+    const station = selectedAssignment()
+    el('event-name').textContent = station?.eventName || 'No active station'
+    el('checkpoint-name').textContent = station?.name || 'Choose a checkpoint in settings'
+    el('connection').textContent = connection
+    el('connection').classList.toggle('valid', online)
     let detail = canCapture() ? 'Capture enabled' : 'Capture paused'
     if (queueFull()) detail = syncSupported()
       ? 'Queue full. Sync pending captures to continue.'
@@ -407,17 +442,22 @@ export function startCheckpoint() {
       : 'No verified assignments on this device.'
     const permit = selectedPermit()
     const remaining = remainingPermitTime(permit)
+    el('permit-badge').textContent = remaining > 0 ? 'Permit · ' + Math.ceil(remaining / 60_000) + ' min'
+      : permit ? 'Permit expired' : 'No offline permit'
+    el('permit-badge').classList.toggle('valid', remaining > 0)
     el('permit-status').textContent = !verificationKey ? 'Offline permits are unavailable in this app build.' : permit
       ? 'Offline permit expires ' + formatStationTime(new Date(permit.claims.expiresAt * 1000), 'UTC', true) + ' UTC. ' +
         (remaining > 0 ? Math.ceil(remaining / 60_000) + ' minutes remaining.' :
           'Offline capture unavailable. Check the device clock and request a new permit online.')
       : 'No offline permit for this station. Request one online before disconnecting.'
     const denied = stationDenied()
-    el('offline-permit').textContent = denied && !verificationKey ? 'Recheck station access' : 'Get offline permit'
+    el('offline-permit').textContent = denied && !verificationKey ? 'Recheck station access'
+      : remaining > 0 ? 'Renew offline permit' : 'Get offline permit'
     el('offline-permit').disabled = (!verificationKey && !denied) || !online || issuingPermit || storageFailed || !selectedAssignment()?.entryOpen
     el('reauthenticate').disabled = !navigator.onLine
     el('sync-compatibility').hidden = syncSupported()
-    el('sync-now').disabled = !syncSupported() || !session?.accessToken || !navigator.onLine || !storageReady || storageFailed
+    el('sync-now').disabled = typeof navigator.locks?.request !== 'function' || !session?.accessToken ||
+      !navigator.onLine || !storageReady || storageFailed
 
   }
 
@@ -446,6 +486,7 @@ export function startCheckpoint() {
         renderAssignments(single?.eventId ?? previousEvent, single?.checkpointId ?? previousCheckpoint)
         assignmentsLoaded = true
         snapshot = { assignments, verifiedAt: Date.now(), eventId: '', checkpointId: '' }
+        checkSetup()
         updateStatus()
         const stored = await reconcileAuthorization(await database, operator.user.id, assignments, () => eligible(operator))
         if (!stored || session !== operator) return
@@ -459,6 +500,8 @@ export function startCheckpoint() {
         sample = undefined
         notice(error.status === 401 ? 'Session expired. Sign in again to continue pending captures.' : error.message)
         if (error.status === 401) requireAuthentication(operator)
+        if (forceRequested) el('sync-status').textContent = 'Connection check failed. Captures remain on this device.'
+        if (!snapshot) checkSetup()
         if (error.status === 403) {
           notice('RaceBib denied checkpoint access. Contact Race Control. Saved captures remain on this device.')
         }
@@ -496,6 +539,7 @@ export function startCheckpoint() {
   }
 
   function requireAuthentication(operator) {
+    closeSetup()
     sessionStorage.removeItem(sessionKey)
     delete operator.accessToken
     connected = false
@@ -670,7 +714,10 @@ export function startCheckpoint() {
         }
         if (['Saved locally', 'Retry needed'].includes(row.state)) await processCapture(operator, row, { force })
       }
-      if (session === operator) render()
+      if (session === operator) {
+        showSyncResult ||= force
+        render()
+      }
     } catch (error) {
       storageFailure(operator, error)
     } finally {
@@ -697,6 +744,19 @@ export function startCheckpoint() {
     const root = el('captures')
     root.replaceChildren()
     const recorded = rows.filter(row => row.receipt)
+    el('total-count').textContent = rows.length
+    el('synced-count').textContent = recorded.length
+    el('pending-count').textContent = rows.length - recorded.length
+    if (showSyncResult) {
+      el('sync-status').textContent = !syncSupported() ? 'Synchronization blocked. Check Web Locks access.'
+        : recorded.length < rows.length ? 'Some captures are still pending. Check the list below.'
+        : rows.length ? 'All captures acknowledged.' : 'No captures to synchronize.'
+    }
+    const latest = rows.reduce((last, row) => !last || row.observedAtUtc > last.observedAtUtc ? row : last, null)
+    el('latest').textContent = latest
+      ? '#' + latest.bib + ' · ' + formatStationTime(new Date(latest.observedAtUtc), latest.assignment.timeZoneId ?? 'UTC', true) +
+        ' · ' + latest.assignment.eventName + ' / ' + latest.assignment.name
+      : 'No crossings yet'
     const attention = rows.filter(row => ['Rejected', 'Choose visit'].includes(row.state) ||
       (row.receipt && row.receipt.outcome !== 'Accepted')).length
     const lastSync = recorded.reduce((latest, row) => Math.max(latest, row.syncedAt || 0), 0)
@@ -860,13 +920,35 @@ export function startCheckpoint() {
     if (!saved) { render(); return }
     rows.unshift(row)
     if (bibInput.value === entered) bibInput.value = ''
-    bibInput.focus()
+    if (!setup.open && window.matchMedia('(pointer: fine)').matches) bibInput.focus()
+    showSyncResult = false
+    el('sync-status').textContent = ''
     notice()
     render()
     if (canSync()) void processCapture(operator, row)
   })
   el('offline-permit').addEventListener('click', () => void issuePermit())
-  el('sync-now').addEventListener('click', () => void probe(true, true))
+  el('sync-now').addEventListener('click', async () => {
+    const operator = session
+    showSyncResult = false
+    el('sync-status').textContent = 'Checking connection and pending captures…'
+    // A transient lock denial must not disable this tab for the rest of the race.
+    // Probe capability first. Each upload still needs its own exclusive lock.
+    if (lockRequestFailed) {
+      try {
+        await navigator.locks.request('racebib:sync-check', { ifAvailable: true }, lock => {
+          if (lock) lockRequestFailed = false
+        })
+      } catch { /* Keep the existing denial and the queue intact. */ }
+      if (session !== operator) return
+      updateStatus()
+      if (!syncSupported()) {
+        el('sync-status').textContent = 'Web Locks unavailable. Keep this browser profile and retry.'
+        return
+      }
+    }
+    await probe(true, true)
+  })
   el('refresh').addEventListener('click', () => void probe(true))
   el('assigned-event').addEventListener('change', () => {
     renderCheckpoints()
@@ -876,6 +958,7 @@ export function startCheckpoint() {
   })
   el('assigned-checkpoint').addEventListener('change', () => {
     if (snapshot) rememberStation()
+    checkSetup()
     updateStatus()
     void refreshPermit()
   })

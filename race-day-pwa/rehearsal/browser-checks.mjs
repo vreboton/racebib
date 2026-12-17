@@ -2,7 +2,7 @@ import { sign } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright'
+import { chromium, devices } from 'playwright'
 
 const signingKey = process.env.REHEARSAL_PERMIT_PRIVATE_KEY
 assert.ok(signingKey, 'Build with a disposable public key and provide its private key to this fixture.')
@@ -74,12 +74,24 @@ const origin = await new Promise(resolve => server.listen(0, '127.0.0.1', () =>
 let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.REHEARSAL_BROWSER })
-  const context = await browser.newContext()
+  const context = await browser.newContext({ ...devices['Pixel 5'], deviceScaleFactor: 1 })
   const first = await context.newPage()
   await first.goto(origin)
   await signIn(first)
+  for (const viewport of [{ width: 360, height: 800 }, { width: 800, height: 360 }]) {
+    await first.setViewportSize(viewport)
+    await first.getByRole('button', { name: 'Checkpoint setup' }).tap()
+    await first.getByRole('dialog').waitFor()
+    assert.ok(await first.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth))
+    await first.getByRole('button', { name: 'Done', exact: true }).tap()
+    assert.ok(await first.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      ['bib', 'capture-button', 'sync-now'].every(id => document.getElementById(id).getBoundingClientRect().height >= 48)))
+  }
+  await first.getByRole('button', { name: 'Checkpoint setup' }).tap()
   await first.getByRole('button', { name: 'Get offline permit' }).click()
   await first.getByText(/minutes remaining/).waitFor()
+  await first.getByRole('button', { name: 'Done', exact: true }).tap()
   await first.waitForFunction(() => navigator.serviceWorker.controller !== null)
   await context.setOffline(true)
   await first.getByLabel('Runner bib').fill('0042')
@@ -119,13 +131,13 @@ try {
   await competing.goto(origin)
   await competing.getByRole('button', { name: 'Sign in to sync' }).click()
   await signIn(competing)
-  await competing.getByRole('button', { name: 'Sync now' }).click()
+  await competing.getByRole('button', { name: 'Sync now' }).tap()
   await competing.getByText(/0042 .* Retry needed/).waitFor()
   assert.equal(attempts.length, 1)
   await sending.close()
   blockedResponse()
   await competing.waitForFunction(async () => (await navigator.locks.query()).held.length === 0)
-  await competing.getByRole('button', { name: 'Sync now' }).click()
+  await competing.getByRole('button', { name: 'Sync now' }).tap()
   try {
     await competing.getByText(/0042 .* Recorded$/).waitFor({ timeout: 8000 })
   } catch (error) {
@@ -138,6 +150,7 @@ try {
   await competing.getByLabel('Runner bib').fill('0049')
   await competing.getByRole('button', { name: 'Record crossing' }).click()
   await competing.getByText(/0049 .* Saved locally/).waitFor()
+  await competing.getByRole('button', { name: 'Checkpoint setup' }).tap()
   const dialog = competing.waitForEvent('dialog')
   void competing.getByRole('button', { name: 'Sign out' }).click()
   const warning = await dialog
@@ -151,6 +164,27 @@ try {
   await signIn(competing, 'other@example.test')
   assert.equal(await competing.getByText(/Bib 0049/).isVisible(), false)
   console.log('Verified waiting service-worker update, durable queue, cross-tab lock, interrupted replay and account isolation.')
+
+  // Simulate a transient capability failure without changing the actual upload lock.
+  await competing.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks)
+    navigator.locks.request = () => {
+      navigator.locks.request = request
+      return Promise.reject(new DOMException('Transient denial', 'SecurityError'))
+    }
+  })
+  const previousAttempts = attempts.length
+  await competing.getByLabel('Runner bib').fill('0042')
+  await competing.getByRole('button', { name: 'Record crossing' }).tap()
+  await competing.locator('#sync-compatibility').waitFor()
+  assert.equal(attempts.length, previousAttempts)
+  assert.equal(await competing.locator('#synced-count').innerText(), '0')
+  await competing.getByRole('button', { name: 'Sync now' }).tap()
+  await competing.getByText(/0042 .* Recorded$/).waitFor({ timeout: 8000 })
+  assert.equal(attempts.length, previousAttempts + 1)
+  assert.equal(await competing.locator('#synced-count').innerText(), '1')
+  assert.equal(await competing.locator('#pending-count').innerText(), '0')
+  console.log('Verified touch Sync now recovery after a transient Web Lock denial in Pixel 5 emulation.')
 } finally {
   blockedResponse?.()
   await browser?.close()

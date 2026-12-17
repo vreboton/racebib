@@ -20,7 +20,7 @@ async function api(path, method = 'GET', body, token = auth) {
       'Content-Type': 'application/json',
       ...(token && { Authorization: 'Bearer ' + token }),
     },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const text = await res.text()
   if (!res.ok) throw Error(method + ' ' + path + ' ' + res.status + ' ' + text)
@@ -237,6 +237,7 @@ async function rehearseOnline(admin, { event, base, gate, aid, operatorEmail, sc
   await page.getByLabel('Assigned Event').selectOption({ value: event.id })
   const checkpoint = page.getByLabel('Assigned Checkpoint')
   await checkpoint.selectOption({ value: gate.id })
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   const record = page.getByRole('button', { name: 'Record crossing' })
   const bib = page.getByLabel('Runner bib')
   async function capture(number, choice) {
@@ -270,7 +271,9 @@ async function rehearseOnline(admin, { event, base, gate, aid, operatorEmail, sc
     .getByText(/needs review/i)
     .first()
     .waitFor()
+  await page.getByRole('button', { name: 'Checkpoint setup' }).click()
   await checkpoint.selectOption({ value: aid.id })
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   const aidAttempts = []
   await page.route(
     '**/checkpoints/' + aid.id + '/observations',
@@ -381,6 +384,7 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
     await page.getByLabel('Assigned Checkpoint').selectOption({ value: aid.id })
     await page.getByRole('button', { name: 'Get offline permit' }).click()
     await page.getByText(/minutes remaining/).waitFor()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
     await context.setOffline(true)
     for (const bib of ['0042', '0043', '9999']) {
@@ -396,7 +400,9 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
     page = context.pages()[0]
     await page.goto(checkpointOrigin)
     await assertPending(page, 'restart')
+    await page.getByRole('button', { name: 'Checkpoint setup' }).click()
     assert.equal(await page.getByLabel('Assigned Checkpoint').inputValue(), aid.id)
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
     if (screenshot) await page.screenshot({ path: join(screenshot, 'm83-offline-restart.png'), fullPage: true })
 
     const attempts = []
@@ -461,7 +467,7 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
 
 async function select(container, label, value) {
   await container
-    .locator('.v-input')
+    .locator('.v-input:visible')
     .filter({ hasText: label })
     .locator('.v-field')
     .first()

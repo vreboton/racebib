@@ -11,34 +11,74 @@
           <button type="submit">Sign in</button>
         </form>
         <section id="station" hidden>
-          <div class="actions"><button type="button" id="refresh">Check connection and assignments</button><button type="button" id="logout">Sign out</button></div>
+          <button id="settings" type="button" aria-label="Checkpoint setup" aria-haspopup="dialog" aria-controls="setup">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M10 2h4l.6 2.7 2 .9 2.4-1.4 2.8 3-1.5 2.3.8 2 2 .5v3l-2.6.5-.9 1.6.9 2.2-2.9 2.2-2.2-1.5-1.5.5-.6 2h-3l-.7-2.3-1.8-.8-2.2 1.1L3 18l1.3-2.4-.8-1.8L1 13v-3l2.7-.7.9-1.9-1-2.2 2.8-2 2.1 1.4 1-.4Z"/>
+              <circle cx="12" cy="12" r="3.5"/>
+            </svg>
+          </button>
+          <dialog id="setup" aria-labelledby="setup-title">
+            <div class="actions">
+              <h2 id="setup-title">Checkpoint setup</h2>
+              <button id="done" type="button">Done</button>
+            </div>
+            <p id="setup-notice" role="status" class="warning" hidden></p>
+            <h3>Server connection</h3>
+            <p id="server"></p>
+            <p id="assignment-freshness"></p>
+            <button type="button" id="refresh">Check connection and assignments</button>
+            <h3>Station assignment</h3>
+            <label for="assigned-event">Assigned Event</label><select id="assigned-event"></select>
+            <label for="assigned-checkpoint">Assigned Checkpoint</label><select id="assigned-checkpoint" disabled></select>
+            <p>Saved crossings stay with their original event and checkpoint.</p>
+            <h3>Offline permit</h3>
+            <p id="permit-status" role="status"></p>
+            <button id="offline-permit" type="button">Get offline permit</button>
+            <p id="storage-status" role="status"></p>
+            <button type="button" id="logout">Sign out</button>
+          </dialog>
           <p id="signin-required" hidden><button type="button" id="reauthenticate">Sign in to sync</button></p>
-          <p id="clock" role="status"></p>
-          <p id="storage-status" role="status"></p>
+          <div class="station-info">
+            <p id="event-name"></p>
+            <h2 id="checkpoint-name"></h2>
+            <div class="badges"><span id="connection"></span><span id="permit-badge"></span></div>
+            <p id="station-time"></p>
+            <p id="clock" role="status"></p>
+          </div>
           <p id="sync-compatibility" class="warning" role="status" hidden>
             Web Locks is unavailable. Captures can still be saved on this device.
             Pending observations cannot synchronize until Web Locks is available in this same browser profile.
-            If support was disabled, restore it and reload. Keep this profile and its site data.
+            Restore support and try Sync now or reload. Keep this profile and its site data.
           </p>
-          <p id="assignment-freshness"></p>
-          <p id="permit-status" role="status"></p>
-          <button id="offline-permit" type="button">Get offline permit</button>
-          <p id="station-time"></p>
-          <label for="assigned-event">Assigned Event</label><select id="assigned-event"></select>
-          <label for="assigned-checkpoint">Assigned Checkpoint</label><select id="assigned-checkpoint" disabled></select>
-          <form id="capture">
-            <label for="bib">Runner bib</label><input id="bib" ref="bib" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" aria-describedby="bib-hint">
-            <p id="bib-hint">Use the keypad or keyboard. Press Enter to record.</p>
-            <div class="keypad" aria-label="Numeric keypad">
-              <button v-for="digit in digits" :key="digit" type="button" @click="editBib(digit)">{{ digit }}</button>
-              <button type="button" @click="editBib('clear')">Clear</button>
-              <button type="button" @click="editBib('backspace')">Backspace</button>
-            </div>
-            <button id="capture-button" class="record" type="submit">Record crossing</button>
-          </form>
+          <div class="timing-grid">
+            <form id="capture">
+              <div class="entry">
+                <label for="bib">Runner bib</label><input id="bib" ref="bib" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" aria-describedby="bib-hint">
+                <p id="bib-hint">Use the keypad or press Enter to record.</p>
+              </div>
+              <div class="keypad" aria-label="Numeric keypad">
+                <button v-for="digit in digits" :key="digit" type="button" @click="editBib(digit)">{{ digit }}</button>
+                <button type="button" @click="editBib('clear')">Clear</button>
+                <button type="button" @click="editBib('0')">0</button>
+                <button type="button" aria-label="Backspace" @click="editBib('backspace')">⌫</button>
+              </div>
+              <button id="capture-button" class="record" type="submit">Record crossing</button>
+            </form>
+            <section class="summary" aria-label="Device captures">
+              <h2>Latest capture</h2>
+              <p id="latest" aria-live="polite"></p>
+              <dl class="counts">
+                <div><dt>Total</dt><dd id="total-count">0</dd></div>
+                <div><dt>Synced</dt><dd id="synced-count">0</dd></div>
+                <div><dt>Pending</dt><dd id="pending-count">0</dd></div>
+              </dl>
+              <button id="sync-now" type="button">Sync now</button>
+              <p id="sync-status" role="status"></p>
+              <p id="queue-summary" role="status"></p>
+            </section>
+          </div>
           <h2>Device captures</h2>
-          <p id="queue-summary" role="status"></p>
-          <button id="sync-now" type="button">Sync now</button>
+          <p>All stations for this account · Pending and the last 30 synchronized records</p>
           <ul id="captures" aria-live="polite"></ul>
         </section>
       </div>
@@ -50,7 +90,7 @@
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { startCheckpoint } from './checkpoint-station.js'
 
-const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']
+const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 const bib = useTemplateRef<HTMLInputElement>('bib')
 let stop: (() => void) | undefined
 onMounted(() => { stop = startCheckpoint() })
@@ -66,6 +106,6 @@ function editBib(action: string) {
     const from = start === end ? Math.max(0, start - 1) : start
     input.setRangeText('', from, end, 'end')
   } else if (input.value.length - (end - start) < input.maxLength) input.setRangeText(action, start, end, 'end')
-  input.focus()
+  if (window.matchMedia('(pointer: fine)').matches) input.focus()
 }
 </script>

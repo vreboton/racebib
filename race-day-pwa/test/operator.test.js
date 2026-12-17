@@ -101,7 +101,7 @@ test('captures on Enter before either lookup returns and retries an uncertain re
       get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
     }
     const keypad = [...get('capture').querySelectorAll('.keypad button')]
-    const press = label => keypad.find(button => button.textContent === label).click()
+    const press = label => keypad.find(button => (button.getAttribute('aria-label') || button.textContent) === label).click()
     for (const digit of '009') press(digit)
     press('Clear')
     assert.equal(get('bib').value, '')
@@ -113,6 +113,13 @@ test('captures on Enter before either lookup returns and retries an uncertain re
     wall += 250
     capture('0043')
     await waitFor(() => pendingLookup.size === 2)
+    assert.equal(get('setup').open, false)
+    get('settings').click()
+    assert.equal(get('setup').open, true)
+    assert.equal(get('total-count').textContent, '2')
+    assert.equal(get('synced-count').textContent, '0')
+    assert.equal(get('pending-count').textContent, '2')
+    assert.match(get('latest').textContent, /0043/)
     assert.deepEqual([...pendingLookup.keys()], ['0042', '0043'])
     assert.equal(submissions.length, 0)
     const runner = bib => json({ registrationId: 'r' + bib, raceId: 'race', bibNumber: bib,
@@ -122,6 +129,10 @@ test('captures on Enter before either lookup returns and retries an uncertain re
     pendingLookup.get('0042')(runner('0042'))
     await waitFor(() => get('captures').textContent.includes('0042 \u00b7 Retry needed'))
     assert.equal(submissions[0].body.observedAtUtc, '2026-11-24T05:00:00.250Z')
+    assert.equal(get('synced-count').textContent, '1')
+    assert.equal(get('pending-count').textContent, '1')
+    get('done').click()
+    assert.equal(get('setup').open, false)
     assert.equal(submissions[1].body.observedAtUtc, '2026-11-24T05:00:00.000Z')
     assert.match(get('captures').textContent, /0042 · Retry needed/)
     assert.match(get('captures').textContent, /0043 · Recorded · needs review/)
@@ -132,6 +143,7 @@ test('captures on Enter before either lookup returns and retries an uncertain re
     retry.click()
     await waitFor(() => get('captures').textContent.includes('0042 \u00b7 Recorded'))
     assert.deepEqual(submissions[2], submissions[1])
+    assert.equal(get('synced-count').textContent, '2')
     assert.match(get('captures').textContent, /0042 · Recorded/)
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false })
     window.dispatchEvent(new window.Event('offline'))
@@ -187,6 +199,8 @@ test('scopes checkpoint choices to the selected event and clears them after even
       input.dispatchEvent(new window.Event('change'))
     }
     assert.deepEqual(ids(events), ['', 'e', 'other'])
+    assert.equal(get('setup').open, true)
+    assert.equal(get('server').textContent, 'http://localhost:5174/api/v1')
     assert.equal(stations.disabled, true)
     select(events, 'e')
     assert.deepEqual(ids(stations), ['', 'cp', 'cp2'])
@@ -197,6 +211,11 @@ test('scopes checkpoint choices to the selected event and clears them after even
     assert.equal(stations.value, '')
     assert.equal(get('capture-button').disabled, true)
     select(stations, 'cp3')
+    get('done').click()
+    get('bib').value = '0021'
+    get('settings').click()
+    get('done').click()
+    assert.equal(get('bib').value, '0021')
     available = [first, second, { ...other, eventName: 'Other race updated' }, archived]
     const snapshotKey = 'racebib.checkpoint.snapshot.u'
     pollAssignments()
@@ -207,6 +226,7 @@ test('scopes checkpoint choices to the selected event and clears them after even
     await waitFor(() => get('assigned-event').options.length === 2)
     assert.deepEqual(ids(events), ['', 'e'])
     assert.equal(events.value, '')
+    assert.equal(get('setup').open, true)
     assert.deepEqual(ids(stations), [''])
     assert.equal(get('capture-button').disabled, true)
   } finally {
@@ -276,6 +296,60 @@ test('saves consecutive offline crossings and automatically resolves them after 
     await new Promise(resolve => setTimeout(resolve, 70))
     assert.deepEqual(lookups, ['0042', '9999'])
     assert.equal(submitted.length, 1)
+  } finally {
+    window.close()
+  }
+})
+
+test('an expired permit pauses offline entry and leaves the original station on a pending crossing', async () => {
+  const { window, get, start, enableOffline } = await operatorFixture()
+  const other = { ...assignment, checkpointId: 'next', name: 'Next aid' }
+  let wall = Date.now()
+  window.Date.now = () => wall
+  const posted = []
+  window.fetch = async (url, options) => {
+    if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date(wall).toISOString() })
+    if (url.endsWith('/timing-assignments')) return json([assignment, other])
+    if (url.includes('/registrations?')) return json({ registrationId: 'r', raceId: 'race',
+      bibNumber: '0142', occurrences: [{ occurrenceId: 'visit' }] })
+    const body = JSON.parse(options.body)
+    posted.push({ url, body })
+    return json({ observationId: body.observationId, outcome: 'Accepted' })
+  }
+  function select(id, value) {
+    get(id).value = value
+    get(id).dispatchEvent(new window.Event('change'))
+  }
+  function connect(online) {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: online })
+    window.dispatchEvent(new window.Event(online ? 'online' : 'offline'))
+  }
+  try {
+    start()
+    await waitFor(() => get('setup').open)
+    select('assigned-event', 'e')
+    select('assigned-checkpoint', 'cp')
+    await enableOffline()
+    assert.equal(get('offline-permit').textContent, 'Renew offline permit')
+    get('done').click()
+    connect(false)
+    get('bib').value = '0142'
+    const original = new Date(wall).toISOString()
+    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    await waitFor(() => get('pending-count').textContent === '1')
+    wall += 13 * 60 * 60 * 1000
+    connect(false)
+    assert.equal(get('capture-button').disabled, true)
+    assert.match(get('permit-badge').textContent, /expired/)
+    get('settings').click()
+    select('assigned-checkpoint', 'next')
+    assert.equal(get('checkpoint-name').textContent, other.name)
+    connect(true)
+    await waitFor(() => get('synced-count').textContent === '1')
+    assert.equal(posted.length, 1)
+    assert.match(posted[0].url, /checkpoints\/cp\/observations$/)
+    assert.equal(posted[0].body.observedAtUtc, original)
+    assert.equal(get('setup').open, true)
   } finally {
     window.close()
   }
@@ -434,25 +508,28 @@ test('missing or denied Web Locks pauses sync while allowing consecutive durable
         await waitFor(() => !get('sync-compatibility').hidden)
         assert.match(get('sync-compatibility').textContent, /Pending observations cannot synchronize/)
         assert.match(get('queue-summary').textContent, /3 pending/)
-        assert.equal(get('sync-now').disabled, true)
+        assert.equal(get('sync-now').disabled, capability === 'missing')
+        if (capability === 'denied') {
+          get('sync-now').click()
+          await waitFor(() => get('sync-status').textContent.includes('Web Locks unavailable'))
+        }
         assert.equal(get('capture-button').disabled, false)
         assert.doesNotMatch(get('storage-status').textContent, /storage failed/i)
         assert.deepEqual(requests, [])
-        if (capability === 'missing') {
-          window.navigator.locks = locks
-          window.fetch = async (url, options) => {
-            if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
-            if (url.endsWith('/timing-assignments')) return json([assignment])
-            if (url.includes('/registrations?bib=')) return json({
-              registrationId: 'runner', raceId: 'race', bibNumber: new URL(url, window.location).searchParams.get('bib'),
-              occurrences: [{ occurrenceId: 'visit' }],
-            })
-            return json({ observationId: JSON.parse(options.body).observationId, outcome: 'Accepted' })
-          }
-          get('refresh').click()
-          await waitFor(() => get('queue-summary').textContent.includes('0 pending | 3 recorded'))
-          assert.equal(get('sync-compatibility').hidden, true)
+        window.navigator.locks = locks
+        window.fetch = async (url, options) => {
+          if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
+          if (url.endsWith('/timing-assignments')) return json([assignment])
+          if (url.includes('/registrations?bib=')) return json({
+            registrationId: 'runner', raceId: 'race', bibNumber: new URL(url, window.location).searchParams.get('bib'),
+            occurrences: [{ occurrenceId: 'visit' }],
+          })
+          return json({ observationId: JSON.parse(options.body).observationId, outcome: 'Accepted' })
         }
+        if (capability === 'missing') get('refresh').click()
+        else get('sync-now').click()
+        await waitFor(() => get('queue-summary').textContent.includes('0 pending | 3 recorded'))
+        assert.equal(get('sync-compatibility').hidden, true)
       } finally {
         window.close()
       }
