@@ -53,16 +53,22 @@
           <div class="timing-grid">
             <form id="capture">
               <div class="entry">
-                <label for="bib">Runner bib</label><input id="bib" ref="bib" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" aria-describedby="bib-hint">
-                <p id="bib-hint">Use the keypad or press Enter to record.</p>
+                <div class="bib-label">
+                  <label for="bib">Runner bib</label>
+                  <button id="keyboard-mode" type="button" aria-controls="bib" @click="switchKeyboard">Use text keyboard</button>
+                </div>
+                <input id="bib" ref="bib" type="text" inputmode="numeric" enterkeyhint="done"
+                  autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                  maxlength="32" aria-describedby="bib-hint" @keydown.enter="ignoreRepeat">
+                <p id="bib-hint">Press Enter or Done, or tap Record crossing.</p>
               </div>
+              <button id="capture-button" class="record" type="submit" @mousedown.prevent>Record crossing</button>
               <div class="keypad" aria-label="Numeric keypad">
                 <button v-for="digit in digits" :key="digit" type="button" @click="editBib(digit)">{{ digit }}</button>
                 <button type="button" @click="editBib('clear')">Clear</button>
                 <button type="button" @click="editBib('0')">0</button>
                 <button type="button" aria-label="Backspace" @click="editBib('backspace')">⌫</button>
               </div>
-              <button id="capture-button" class="record" type="submit">Record crossing</button>
             </form>
             <section class="summary" aria-label="Device captures">
               <h2>Latest capture</h2>
@@ -95,6 +101,25 @@ const bib = useTemplateRef<HTMLInputElement>('bib')
 let stop: (() => void) | undefined
 onMounted(() => { stop = startCheckpoint() })
 onUnmounted(() => stop?.())
+
+function switchKeyboard(event: MouseEvent) {
+  const input = bib.value
+  const button = event.currentTarget
+  if (!input || !(button instanceof HTMLButtonElement)) return
+  const numeric = input.inputMode !== 'numeric'
+  const start = input.selectionStart
+  const end = input.selectionEnd
+  // Reopen the keyboard during the user gesture so the new layout takes effect.
+  input.blur()
+  input.inputMode = numeric ? 'numeric' : 'text'
+  button.textContent = numeric ? 'Use text keyboard' : 'Use numeric keyboard'
+  input.focus()
+  input.setSelectionRange(start, end)
+}
+
+function ignoreRepeat(event: KeyboardEvent) {
+  if (event.repeat && !event.isComposing) event.preventDefault()
+}
 
 function editBib(action: string) {
   const input = bib.value

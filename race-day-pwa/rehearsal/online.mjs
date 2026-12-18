@@ -259,7 +259,7 @@ async function rehearseOnline(admin, { event, base, gate, aid, operatorEmail, sc
     await route.continue()
   })
   await bib.fill('0042')
-  await record.click()
+  await bib.press('Enter')
   await capture('0042', 2)
   await page.getByText('Bib 0042 · Recorded', { exact: true }).waitFor()
   const earlier = page.locator('#captures li').first()
@@ -388,9 +388,12 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
     await context.setOffline(true)
     for (const bib of ['0042', '0043', '9999']) {
-      await page.getByLabel('Runner bib').fill(bib)
-      await page.getByRole('button', { name: 'Record crossing' }).click()
+      const input = page.getByLabel('Runner bib')
+      await input.fill(bib)
+      await input.press('Enter')
       await page.getByText(new RegExp('Bib ' + bib + ' .* Saved locally')).waitFor()
+      assert.equal(await input.inputValue(), '')
+      assert.ok(await input.evaluate(el => document.activeElement === el))
     }
     await page.reload()
     await assertPending(page, 'reload')

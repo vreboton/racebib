@@ -355,6 +355,36 @@ test('an expired permit pauses offline entry and leaves the original station on 
   }
 })
 
+test('overlapping submits save one crossing without suppressing a subsequent visit or clearing new input', async () => {
+  const { window, get, start, enableOffline } = await operatorFixture()
+  window.fetch = async url => url.endsWith('/timing-clock')
+    ? json({ serverUtc: new Date().toISOString() }) : json([assignment])
+  try {
+    start()
+    await waitFor(() => !get('capture-button').disabled)
+    await enableOffline()
+    Object.defineProperty(window.navigator, 'onLine', { value: false })
+    window.dispatchEvent(new window.Event('offline'))
+    const input = get('bib')
+    const submit = () => get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    input.value = 'A 7'
+    submit()
+    assert.equal(input.value, 'A 7')
+    assert.equal(get('total-count').textContent, '0')
+    input.value = '00_A-7'
+    submit()
+    submit()
+    input.value = '008'
+    await waitFor(() => get('total-count').textContent === '1')
+    assert.equal(input.value, '008')
+    input.value = '00_A-7'
+    submit()
+    await waitFor(() => input.value === '')
+    assert.equal(get('pending-count').textContent, '2')
+    assert.equal(window.document.activeElement, input)
+  } finally { window.close() }
+})
+
 test('leaves the entered bib in place if its IndexedDB write fails', async () => {
   const { window, get, start } = await operatorFixture()
   let lookups = 0

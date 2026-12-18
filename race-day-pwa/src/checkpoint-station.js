@@ -26,6 +26,7 @@ export function startCheckpoint() {
   let rows = []
   let database
   let savingCaptures = 0
+  const savingBibs = new Set()
   const savingSelections = new Set()
   let storageReady = false
   let storageFailed = false
@@ -868,10 +869,13 @@ export function startCheckpoint() {
     const operator = session
     const bibInput = el('bib')
     const entered = bibInput.value
+    const station = selectedAssignment()
+    const submission = JSON.stringify([operator.user.id, station.eventId, station.checkpointId, entered.trim()])
+    if (savingBibs.has(submission)) return
     let row
     try {
       row = {
-        ...createCapture(selectedAssignment(), entered.trim(), deviceId),
+        ...createCapture(station, entered.trim(), deviceId),
         capturedOffline: !onlineReady(),
         accountId: operator.user.id,
         clockQuality: sample ? { ...sample, ageMs: performance.now() - lastProbe, warning: clockWarning(sample), stale: !onlineReady() } : null,
@@ -882,6 +886,8 @@ export function startCheckpoint() {
       notice(error.message)
       return
     }
+    // Suppress only overlapping submissions. A later visit by the same runner is valid.
+    savingBibs.add(submission)
     savingCaptures += 1
     updateStatus()
     let saved
@@ -915,12 +921,15 @@ export function startCheckpoint() {
         storageFailure(operator, error)
       }
     }
+    savingBibs.delete(submission)
     savingCaptures -= 1
     if (session !== operator) return
     if (!saved) { render(); return }
     rows.unshift(row)
-    if (bibInput.value === entered) bibInput.value = ''
-    if (!setup.open && window.matchMedia('(pointer: fine)').matches) bibInput.focus()
+    if (bibInput.value === entered) {
+      bibInput.value = ''
+      if (!setup.open && el('login').hidden) bibInput.focus()
+    }
     showSyncResult = false
     el('sync-status').textContent = ''
     notice()

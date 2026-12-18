@@ -2,7 +2,7 @@ import { sign } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { chromium, devices } from 'playwright'
+import { chromium, devices, webkit } from 'playwright'
 
 const signingKey = process.env.REHEARSAL_PERMIT_PRIVATE_KEY
 assert.ok(signingKey, 'Build with a disposable public key and provide its private key to this fixture.')
@@ -46,7 +46,7 @@ const server = createServer(async (request, response) => {
       signature: sign('sha256', payload, { key: signingKey, dsaEncoding: 'ieee-p1363' }).toString('base64url') })
   }
   if (path.endsWith('/registrations')) return json({ registrationId: 'runner', raceId: 'race',
-    bibNumber: '0042', occurrences: [{ occurrenceId: 'visit' }] })
+    bibNumber: new URL(request.url, origin).searchParams.get('bib'), occurrences: [{ occurrenceId: 'visit' }] })
   if (path.endsWith('/observations')) {
     let body = ''
     for await (const chunk of request) body += chunk
@@ -185,10 +185,67 @@ try {
   assert.equal(await competing.locator('#synced-count').innerText(), '1')
   assert.equal(await competing.locator('#pending-count').innerText(), '0')
   console.log('Verified touch Sync now recovery after a transient Web Lock denial in Pixel 5 emulation.')
+  await checkKeyboard(browser, 'Desktop Chrome')
+  await checkKeyboard(browser, 'Pixel 5')
+  if (process.env.REHEARSAL_WEBKIT === 'true') {
+    const safari = await webkit.launch()
+    try { await checkKeyboard(safari, 'iPhone 13') } finally { await safari.close() }
+  }
 } finally {
   blockedResponse?.()
   await browser?.close()
   server.close()
+}
+
+async function checkKeyboard(engine, profile) {
+  const context = await engine.newContext(devices[profile])
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    await page.goto(origin)
+    await signIn(page)
+    const input = page.getByLabel('Runner bib')
+    const button = name => page.getByRole('button', { name, exact: true })
+    const click = locator => devices[profile].hasTouch ? locator.tap() : locator.click()
+    for (const [name, value] of Object.entries({ type: 'text', inputmode: 'numeric', enterkeyhint: 'done',
+      autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' })) {
+      assert.equal(await input.getAttribute(name), value)
+    }
+    const start = attempts.length
+    await click(input)
+    await page.keyboard.type('0042')
+    await page.keyboard.press('Enter')
+    await page.getByText(/0042 .* Recorded$/).waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.ok(await input.evaluate(el => document.activeElement === el))
+    assert.equal(JSON.parse(attempts[start].body).bibNumber, '0042')
+    await click(button('Checkpoint setup'))
+    await click(button('Get offline permit'))
+    await page.getByText(/minutes remaining/).waitFor()
+    await click(button('Done'))
+    await context.setOffline(true)
+    await page.getByText('Offline', { exact: true }).waitFor()
+    await input.fill('00')
+    await click(button('Use text keyboard'))
+    assert.equal(await input.getAttribute('inputmode'), 'text')
+    assert.equal(await input.inputValue(), '00')
+    await page.keyboard.type('A-7')
+    await click(button('Record crossing'))
+    await page.getByText(/00A-7 .* Saved locally/).waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.ok(await input.evaluate(el => document.activeElement === el))
+    await click(button('Use numeric keyboard'))
+    assert.equal(await input.getAttribute('inputmode'), 'numeric')
+    await page.keyboard.type('0009')
+    await page.keyboard.press('Enter')
+    await page.getByText(/0009 .* Saved locally/).waitFor()
+    assert.equal(await page.locator('#total-count').innerText(), '3')
+    assert.equal(attempts.length, start + 1)
+    await context.setOffline(false)
+    await page.getByText(/0009 .* Recorded$/).waitFor()
+    assert.deepEqual(attempts.slice(start).map(x => JSON.parse(x.body).bibNumber).sort(), ['0009', '0042', '00A-7'])
+    console.log('Verified online/offline keyboard capture and refocus:', profile)
+  } finally { await context.close() }
 }
 
 async function signIn(page, email = 'operator@example.test') {
