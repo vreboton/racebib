@@ -100,16 +100,8 @@ test('captures on Enter before either lookup returns and retries an uncertain re
       get('bib').value = bib
       get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
     }
-    const keypad = [...get('capture').querySelectorAll('.keypad button')]
-    const press = label => keypad.find(button => (button.getAttribute('aria-label') || button.textContent) === label).click()
-    for (const digit of '009') press(digit)
-    press('Clear')
-    assert.equal(get('bib').value, '')
-    for (const digit of '0049') press(digit)
-    press('Backspace')
-    press('2')
-    assert.equal(get('bib').value, '0042')
-    get('capture').dispatchEvent(new window.Event('submit', { cancelable: true }))
+    assert.equal(get('capture').querySelector('.keypad'), null)
+    capture('0042')
     wall += 250
     capture('0043')
     await waitFor(() => pendingLookup.size === 2)

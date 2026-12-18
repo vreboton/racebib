@@ -63,12 +63,6 @@
                 <p id="bib-hint">Press Enter or Done, or tap Record crossing.</p>
               </div>
               <button id="capture-button" class="record" type="submit" @mousedown.prevent>Record crossing</button>
-              <div class="keypad" aria-label="Numeric keypad">
-                <button v-for="digit in digits" :key="digit" type="button" @click="editBib(digit)">{{ digit }}</button>
-                <button type="button" @click="editBib('clear')">Clear</button>
-                <button type="button" @click="editBib('0')">0</button>
-                <button type="button" aria-label="Backspace" @click="editBib('backspace')">⌫</button>
-              </div>
             </form>
             <section class="summary" aria-label="Device captures">
               <h2>Latest capture</h2>
@@ -96,7 +90,6 @@
 import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { startCheckpoint } from './checkpoint-station.js'
 
-const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 const bib = useTemplateRef<HTMLInputElement>('bib')
 let stop: (() => void) | undefined
 onMounted(() => { stop = startCheckpoint() })
@@ -119,18 +112,5 @@ function switchKeyboard(event: MouseEvent) {
 
 function ignoreRepeat(event: KeyboardEvent) {
   if (event.repeat && !event.isComposing) event.preventDefault()
-}
-
-function editBib(action: string) {
-  const input = bib.value
-  if (!input) return
-  const start = input.selectionStart ?? input.value.length
-  const end = input.selectionEnd ?? start
-  if (action === 'clear') input.value = ''
-  else if (action === 'backspace') {
-    const from = start === end ? Math.max(0, start - 1) : start
-    input.setRangeText('', from, end, 'end')
-  } else if (input.value.length - (end - start) < input.maxLength) input.setRangeText(action, start, end, 'end')
-  if (window.matchMedia('(pointer: fine)').matches) input.focus()
 }
 </script>

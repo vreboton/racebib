@@ -53,14 +53,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .badges .valid { color: #093728; background: #b2f3d6; }
 #clock, #station-time { font-size: .8rem; margin-bottom: 0; }
 #station-time, #latest, .counts, #bib { font-variant-numeric: tabular-nums; }
-.timing-grid, #capture, .keypad, .counts { display: grid; gap: .55rem; }
+.timing-grid, #capture, .counts { display: grid; gap: .55rem; }
 .timing-grid { margin: .7rem 0 1.25rem; align-items: start; }
-.timing-grid > *, .entry, .keypad button { min-width: 0; }
+.timing-grid > *, .entry { min-width: 0; }
 .bib-label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
 #keyboard-mode { background: #e4f0e9; color: #12573f; padding: .4rem .6rem; font-size: .875rem; }
 #bib { font-size: 2.1rem; line-height: 1; font-weight: 750; text-align: center; border: 2px solid #12634b; margin-bottom: 0; padding: .3rem; }
-.keypad, .counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.station-shell .keypad button { background: #e4f0e9; color: #102923; font-size: 1.25rem; padding: .3rem; }
+.counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .station-shell .record { min-height: 60px; font-weight: 750; font-size: 1.2rem; }
 .summary h2 { font-size: .87rem; color: #435e53; }
 #latest { font-weight: 650; font-size: 1rem; }
@@ -89,7 +88,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 @media (orientation: landscape) and (max-height: 34rem) {
   .timing-grid { grid-template-columns: 1fr; }
   #capture { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
-  .keypad { grid-column: 2; grid-row: 1 / span 2; gap: .25rem; }
   .station-info { padding: .45rem .75rem; }
   #capture { padding: .55rem; }
 }

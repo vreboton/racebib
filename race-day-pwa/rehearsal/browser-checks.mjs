@@ -204,6 +204,7 @@ async function checkKeyboard(engine, profile) {
     page.setDefaultTimeout(10000)
     await page.goto(origin)
     await signIn(page)
+    assert.equal(await page.locator('#capture .keypad').count(), 0)
     const input = page.getByLabel('Runner bib')
     const button = name => page.getByRole('button', { name, exact: true })
     const click = locator => devices[profile].hasTouch ? locator.tap() : locator.click()
