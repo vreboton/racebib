@@ -457,6 +457,93 @@ namespace RaceTiming.Infrastructure.Persistence.Migrations
                     b.ToTable("Events");
                 });
 
+            modelBuilder.Entity("RaceTiming.Domain.Entities.LiveTvAnnouncement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("ExpiresUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(360)
+                        .HasColumnType("varchar(360)");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime>("ModifiedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<Guid?>("RaceId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime?>("RetiredUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("StartsUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("varchar(90)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RaceId");
+
+                    b.HasIndex("EventId", "RetiredUtc", "Active");
+
+                    b.ToTable("LiveTvAnnouncement");
+                });
+
+            modelBuilder.Entity("RaceTiming.Domain.Entities.LiveTvProfile", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("PublicEnabled")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Settings")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("LiveTvProfile");
+                });
+
             modelBuilder.Entity("RaceTiming.Domain.Entities.OfficialGunDeclaration", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1470,6 +1557,29 @@ namespace RaceTiming.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Organizer");
+                });
+
+            modelBuilder.Entity("RaceTiming.Domain.Entities.LiveTvAnnouncement", b =>
+                {
+                    b.HasOne("RaceTiming.Domain.Entities.Event", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RaceTiming.Domain.Entities.Race", null)
+                        .WithMany()
+                        .HasForeignKey("RaceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("RaceTiming.Domain.Entities.LiveTvProfile", b =>
+                {
+                    b.HasOne("RaceTiming.Domain.Entities.Event", null)
+                        .WithOne()
+                        .HasForeignKey("RaceTiming.Domain.Entities.LiveTvProfile", "EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceTiming.Domain.Entities.OfficialGunDeclaration", b =>

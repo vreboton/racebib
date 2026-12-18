@@ -48,6 +48,7 @@
       <v-tab v-if="canEdit" value="registrations" id="registrations-tab" aria-controls="registrations">Runner Registrations</v-tab>
       <v-tab value="configuration" id="configuration-tab" aria-controls="configuration">Race Configuration</v-tab>
       <v-tab v-if="canEdit" value="race-control" id="race-control-tab" aria-controls="race-control">Race Control</v-tab>
+      <v-tab v-if="canTv" value="live-tv" id="live-tv-tab" aria-controls="live-tv">Live TV</v-tab>
     </v-tabs>
     <v-select v-model="managementTab" :items="managementViews" label="Event workspace" density="compact"
       variant="outlined" hide-details class="d-sm-none mt-5" />
@@ -56,6 +57,9 @@
     </section>
     <section v-else-if="managementTab === 'race-control'" id="race-control" role="tabpanel" aria-labelledby="race-control-tab">
       <RaceControlPanel :key="`${event.id}:${auth.user?.id ?? ''}`" :event-id="event.id" :zone="event.timeZoneId" />
+    </section>
+    <section v-else-if="managementTab === 'live-tv' && canTv" id="live-tv" role="tabpanel" aria-labelledby="live-tv-tab">
+      <LiveTvPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
     </section>
     <section v-else id="configuration" role="tabpanel" aria-labelledby="configuration-tab">
       <RaceConfigurationPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
@@ -73,6 +77,7 @@ import type { EventDetails, EventStatus } from '../services/events'
 import RegistrationPanel from '../components/events/RegistrationPanel.vue'
 import RaceConfigurationPanel from '../components/events/RaceConfigurationPanel.vue'
 import RaceControlPanel from '../components/events/RaceControlPanel.vue'
+import LiveTvPanel from '../components/events/LiveTvPanel.vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
@@ -84,16 +89,20 @@ const errorMessage = ref('')
 const success = ref(false)
 const changingStatus = ref<EventStatus | null>(null)
 const canEdit = computed(() => Boolean(event.value && auth.canManageOrganizer(event.value.organizerId)))
+const canTv = computed(() => auth.user?.organizerMemberships.some(m =>
+  m.organizerId === event.value?.organizerId && ['EventAdministrator', 'RaceDirector'].includes(m.role)))
 const managementViews = computed(() => canEdit.value ? [
   { value: 'registrations', title: 'Runner Registrations' },
   { value: 'configuration', title: 'Race Configuration' },
   { value: 'race-control', title: 'Race Control' },
+  ...(canTv.value ? [{ value: 'live-tv', title: 'Live TV' }] : []),
 ] : [{ value: 'configuration', title: 'Race Configuration' }])
 const transitions = computed(() => event.value ? eventStatusTransitions[event.value.status] : [])
 const managementTab = computed({
   get: () => !canEdit.value || route.query.tab === 'configuration' ||
     (!route.query.tab && route.hash === '#configuration') ? 'configuration' :
-      route.query.tab === 'race-control' ? 'race-control' : 'registrations',
+      route.query.tab === 'live-tv' && canTv.value ? 'live-tv' :
+        route.query.tab === 'race-control' ? 'race-control' : 'registrations',
   set: (tab: string) => {
     if (tab !== managementTab.value)
       void router.push({ query: { ...route.query, tab } })

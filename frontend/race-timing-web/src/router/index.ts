@@ -10,6 +10,8 @@ import { useAuthStore } from '../stores/auth'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/tv/:id', name: 'live-tv', component: () => import('../pages/LiveTvPage.vue') },
+    { path: '/public/events/:id/live-tv', name: 'public-tv', component: () => import('../pages/LiveTvPage.vue'), meta: { public: true } },
     { path: '/public/events/:id/participants', name: 'public-participants', component: () => import('../pages/PublicParticipantsPage.vue'), meta: { public: true } },
     { path: '/login', name: 'login', component: () => import('../pages/LoginPage.vue'), meta: { public: true } },
     { path: '/accept-invitation', name: 'accept-invitation', component: () => import('../pages/AcceptInvitationPage.vue'), meta: { public: true } },
@@ -34,6 +36,7 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  if (to.name === 'public-tv' || (to.name === 'live-tv' && sessionStorage.getItem('tv-view:' + to.params.id))) return true
   const auth = useAuthStore(pinia)
   await auth.initialize()
 

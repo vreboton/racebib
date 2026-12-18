@@ -310,6 +310,15 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(points[2].Id, aidVisits[1].GetProperty("occurrenceId").GetGuid());
             Assert.Equal(1, aidVisits[1].GetProperty("acceptedRunners").GetInt32());
 
+            var screen = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot");
+            var tvRace = Assert.Single(screen.GetProperty("races").EnumerateArray());
+            Assert.Equal(1, tvRace.GetProperty("started").GetInt32());
+            Assert.Equal(2, tvRace.GetProperty("starts").GetArrayLength());
+            Assert.Equal(0, tvRace.GetProperty("checkpoints")[1].GetProperty("passed").GetInt32());
+            Assert.Equal(1, tvRace.GetProperty("checkpoints")[2].GetProperty("passed").GetInt32());
+            Assert.DoesNotContain("Synthetic", screen.GetRawText());
+            Assert.DoesNotContain("observationId", screen.GetRawText());
+
             var progressPath = path + $"/operations/runners?raceId={race.Id}&waveId={wave.Id}&status=Pending&search=0042&limit=1";
             var progress = await manager.GetFromJsonAsync<JsonElement>(progressPath);
             Assert.Equal(1, progress.GetProperty("total").GetInt32());
@@ -847,6 +856,10 @@ public sealed partial class MySqlApiIntegrationTests
             finally { foreach (var command in commands) command.Dispose(); }
             var classified = (await manager.GetFromJsonAsync<JsonElement>(control)).GetProperty("items")[0];
             Assert.Equal("Finished", classified.GetProperty("classification").GetString());
+            var display = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot");
+            var tvRace = Assert.Single(display.GetProperty("races").EnumerateArray());
+            Assert.Equal(1, tvRace.GetProperty("official").GetInt32());
+            Assert.True(Assert.Single(tvRace.GetProperty("latest").EnumerateArray()).GetProperty("official").GetBoolean());
             Assert.False(classified.GetProperty("needsReview").GetBoolean());
             var officials = await manager.GetFromJsonAsync<JsonElement>(path + "/operations");
             Assert.Equal(1, officials.GetProperty("counts").GetProperty("finishers").GetInt32());
@@ -885,6 +898,22 @@ public sealed partial class MySqlApiIntegrationTests
             var changed = (await manager.GetFromJsonAsync<JsonElement>(control)).GetProperty("items")[0];
             Assert.Equal("Finished", changed.GetProperty("classification").GetString());
             Assert.True(changed.GetProperty("needsReview").GetBoolean());
+            // A corrected start must invalidate the official label on the next generation.
+            // Poll through the shared cache TTL without changing application state.
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                JsonElement refreshed;
+                do
+                {
+                    await Task.Delay(500, timeout.Token);
+                    refreshed = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot", timeout.Token);
+                } while (refreshed.GetProperty("generated").GetString() == display.GetProperty("generated").GetString());
+                var refreshedRace = Assert.Single(refreshed.GetProperty("races").EnumerateArray());
+                Assert.Equal(0, refreshedRace.GetProperty("official").GetInt32());
+                var update = Assert.Single(refreshedRace.GetProperty("latest").EnumerateArray());
+                Assert.False(update.GetProperty("official").GetBoolean());
+                Assert.Equal(tvRace.GetProperty("latest")[0].GetProperty("key").GetString(), update.GetProperty("key").GetString());
+            }
             using var reversed = await manager.PostAsJsonAsync(classify,
                 new { classification = OfficialClassification.Pending, expectedRevision = 1, reason = "Reopen for review" });
             Assert.Equal(HttpStatusCode.Created, reversed.StatusCode);

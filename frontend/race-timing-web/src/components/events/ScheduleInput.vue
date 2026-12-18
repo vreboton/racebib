@@ -1,5 +1,5 @@
 <template>
-  <v-text-field v-model="wall" type="datetime-local" step="1" :label="`${label} (${zone})`"
+  <v-text-field v-model="wall" @input="checkInput" type="datetime-local" step="1" :label="`${label} (${zone})`"
     :rules="required ? [() => Boolean(wall) || 'This field is required'] : []"
     :error-messages="wall && !options.length ? 'Enter a valid local time in the event time zone.' : undefined" />
   <v-select v-if="options.length > 1" v-model="selected" :items="options"
@@ -11,6 +11,11 @@ import { computed, ref, watch } from 'vue'
 import { isTimeZone, localTime, scheduleOptions, utcTimestamp } from '../../services/eventTime'
 
 const props = withDefaults(defineProps<{ zone: string; label?: string; required?: boolean; preserveInstantOnZoneChange?: boolean }>(), { label: 'Start' })
+const emit = defineEmits<{ resolved: [valid: boolean] }>()
+const incomplete = ref(false)
+function checkInput(event: Event) {
+  incomplete.value = (event.target as HTMLInputElement).validity.badInput
+}
 const value = defineModel<string>({ required: true })
 const original = value.value ? utcTimestamp(value.value) : ''
 const originalWall = original && isTimeZone(props.zone) ? localTime(new Date(original), props.zone) : ''
@@ -41,4 +46,8 @@ watch([wall, () => props.zone], ([, zone], [, previousZone]) => {
   publish()
 })
 watch(selected, publish)
+// Optional consumers can distinguish omission from a DST gap or unresolved offset.
+watch([wall, selected, incomplete, options], () => {
+  emit('resolved', !incomplete.value && (!wall.value || options.value.some(o => o.value === selected.value)))
+}, { immediate: true })
 </script>

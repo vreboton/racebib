@@ -48,6 +48,25 @@ public sealed class RaceTimingDbContext(DbContextOptions<RaceTimingDbContext> op
         base.OnModelCreating(b);
         TimingModel.Configure(b);
 
+        b.Entity<LiveTvProfile>(e =>
+        {
+            e.HasKey(x => x.EventId);
+            e.Property(x => x.EventId).ValueGeneratedNever();
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.HasOne<Event>().WithOne().HasForeignKey<LiveTvProfile>(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LiveTvAnnouncement>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.EventId, x.RetiredUtc, x.Active });
+            e.Property(x => x.Title).HasMaxLength(90);
+            e.Property(x => x.Message).HasMaxLength(360);
+            e.Property(x => x.Priority).HasMaxLength(12);
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.HasOne<Event>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Race>().WithMany().HasForeignKey(x => x.RaceId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         b.Entity<RevokedToken>(e =>
         {
             e.HasKey(x => x.Id);

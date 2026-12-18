@@ -114,6 +114,7 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 builder.Services.AddHealthChecks();
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<RaceTiming.Api.Services.StationPermitSigner>();
 
 var app = builder.Build();
