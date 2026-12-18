@@ -22,7 +22,7 @@ public sealed class AuthController(
     IConfiguration configuration,
     IAuditLogger? audit = null) : ControllerBase
 {
-    public sealed record LoginRequest(string Email, string Password);
+    public sealed record LoginRequest(string Email, string Password, string? NewPassword = null);
     public sealed record OrganizerMembershipInfo(Guid OrganizerId, string OrganizerName, OrganizerRole Role);
     public sealed record UserProfile(
         string Id, string? Email, string? DisplayName, IList<string> Roles,
@@ -31,11 +31,18 @@ public sealed class AuthController(
     
     [HttpPost("login")]
     [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken ct)
     {
         var user = await users.FindByEmailAsync(request.Email);
         if (user is null || !user.IsActive)
             return Unauthorized(new ProblemDetails { Status = 401, Title = "Invalid email or password." });
+
+        // Bind the credential and session state to the same Identity revision. A
+        // concurrent reset must never pair an old password with a new JWT version.
+        var session = await PasswordSessions.For(db, user.Id).SingleOrDefaultAsync(ct);
+        if (!await db.Users.AnyAsync(x => x.Id == user.Id && x.ConcurrencyStamp == user.ConcurrencyStamp, ct))
+            return Unauthorized();
 
         // CheckPasswordSignInAsync applies Identity lockout rules without issuing an
         // authentication cookie. JWT remains the API's only authentication scheme.
@@ -53,6 +60,27 @@ public sealed class AuthController(
         if (!result.Succeeded)
             return Unauthorized(new ProblemDetails { Status = 401, Title = "Invalid email or password." });
 
+        if (session is not null && !Guid.TryParseExact(session.Value, "N", out _))
+        {
+            if (!long.TryParse(session.Value, out var deadline) || DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= deadline)
+                return StatusCode(403, new { code = "temporary_password_expired", title = "Temporary password expired. Ask an administrator for a new reset." });
+            if (request.NewPassword is null)
+                return StatusCode(403, new { code = "password_change_required", title = "Change your temporary password in the RaceBib web app before signing in." });
+            if (request.NewPassword == request.Password || request.NewPassword.Length > 256)
+                return BadRequest(new ProblemDetails { Title = "Choose a different password of up to 256 characters." });
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var changed = await users.ChangePasswordAsync(user, request.Password, request.NewPassword);
+            if (!changed.Succeeded)
+                return BadRequest(new ProblemDetails { Title = "Choose a password that meets the password policy and retry." });
+            session.Value = Guid.NewGuid().ToString("N");
+            audit?.Record(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id)])),
+                "Authentication.PasswordChanged", "User", user.Id);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        else if (request.NewPassword is not null)
+            return BadRequest(new ProblemDetails { Title = "Sign in again with your current password." });
+
         var key = configuration["Jwt:SigningKey"];
         if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) < 32)
             return StatusCode(500, new ProblemDetails { Status = 500, Title = "JWT signing key is not configured securely." });
@@ -68,6 +96,7 @@ public sealed class AuthController(
             new(ClaimTypes.NameIdentifier, user.Id),
             new(ClaimTypes.Name, user.DisplayName ?? user.Email ?? user.UserName ?? user.Id)
         };
+        if (session is not null) claims.Add(new Claim(PasswordSessions.Claim, session.Value!));
         claims.AddRange(profile.Roles.Select(role => new Claim(ClaimTypes.Role, role)));
 
         var token = new JwtSecurityToken(

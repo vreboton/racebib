@@ -63,8 +63,8 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.removeItem(TOKEN_KEY)
   }
 
-  async function login(email: string, password: string) {
-    const response = await api.post<LoginResponse>('/auth/login', { email, password })
+  async function login(email: string, password: string, newPassword?: string) {
+    const response = await api.post<LoginResponse>('/auth/login', { email, password, newPassword })
     token.value = response.data.accessToken
     user.value = response.data.user
     sessionStorage.setItem(TOKEN_KEY, response.data.accessToken)

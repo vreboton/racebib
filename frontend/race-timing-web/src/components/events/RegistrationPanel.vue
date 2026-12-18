@@ -4,7 +4,7 @@
     <v-btn value="check-in">Check-in</v-btn>
     <v-btn value="readiness">Race readiness</v-btn>
   </v-btn-toggle>
-  <CheckInPanel v-if="workspace === 'check-in'" :event-id="eventId" :zone="zone" />
+  <CheckInPanel v-if="workspace === 'check-in'" :key="eventId" :event-id="eventId" :zone="zone" :races="races" />
   <RaceReadinessPanel v-if="workspace === 'readiness'" :event-id="eventId" />
   <v-card v-show="workspace === 'manage'" class="my-4" variant="outlined" :loading="busy">
     <v-card-title>Runner registrations</v-card-title>

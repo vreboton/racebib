@@ -69,6 +69,8 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRaceOperations } from '../../composables/useRaceOperations'
 import { useAuthStore } from '../../stores/auth'
+import { api } from '../../services/api'
+import { stationCutoff, type TimingStarts } from '../../services/cutoff'
 import { formatEventTime } from '../../services/eventTime'
 import type { OperationsCheckpoint, OperationsRace } from '../../services/raceOperations'
 
@@ -104,10 +106,10 @@ watch(raceId, () => { stationId.value = ''; occurrenceKey.value = '' }, { flush:
 watch(stationId, () => { occurrenceKey.value = '' }, { flush: 'sync' })
 watch([stationId, occurrenceKey], () => { if (snapshot.value && !blocked.value) void refresh() })
 
-type Row = OperationsCheckpoint & { key: string; stationName: string; raceName: string }
+type Row = OperationsCheckpoint & { raceId: string; key: string; stationName: string; raceName: string }
 function rows(races: OperationsRace[]): Row[] {
   return races.flatMap(race => race.checkpoints.map(checkpoint => ({
-    ...checkpoint, key: race.raceId + ':' + checkpoint.timing.occurrenceId, raceName: race.name,
+    ...checkpoint, raceId: race.raceId, key: race.raceId + ':' + checkpoint.timing.occurrenceId, raceName: race.name,
     stationName: checkpoint.physicalCheckpointName ?? checkpoint.timing.name,
   })))
 }
@@ -139,12 +141,19 @@ function progress(row: Row) {
 const formatter = new Intl.NumberFormat()
 function number(value?: number | null) { return value == null ? 'Unavailable' : formatter.format(value) }
 function crossingTime(value?: string | null) { return value ? formatEventTime(value, props.zone, 'second') : 'Unavailable' }
-function cutoff(seconds?: number | null) {
-  if (seconds == null) return 'Unavailable'
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds % 3600 / 60)
-  return `${hours}h ${minutes}m ${seconds % 60}s`
-}
+const starts = shallowRef<TimingStarts>()
+watch(snapshot, async (value, _, onCleanup) => {
+  starts.value = undefined
+  if (!value?.races.some(r => r.checkpoints.some(c => c.timing.cutoffDurationSeconds))) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const { data } = await api.get<TimingStarts>('/events/' + value.eventId + '/timing/setup', { signal: request.signal })
+    if (!request.signal.aborted) starts.value = { races: data.races, guns: data.guns, setups: data.setups }
+  } catch {
+    // Keep the duration visible without guessing or reusing a previous gun.
+  }
+})
 const metrics: { label: string; value: (row: Row) => string }[] = [
   { label: 'Eligible', value: row => number(row.timing.eligibleRunners) },
   { label: 'Accepted unique crossings', value: row => number(row.timing.acceptedRunners) },
@@ -153,7 +162,7 @@ const metrics: { label: string; value: (row: Row) => string }[] = [
   { label: 'Missing splits', value: row => number(row.timing.missingSplits) },
   { label: 'Unresolved observations', value: row => number(row.unresolvedObservations) },
   { label: 'Latest accepted crossing', value: row => crossingTime(row.timing.latestCrossingAtUtc) },
-  { label: 'Configured cutoff', value: row => cutoff(row.timing.cutoffDurationSeconds) },
+  { label: 'Configured cutoff', value: row => stationCutoff(row.timing.cutoffDurationSeconds, row.raceId, starts.value, props.zone) },
 ]
 const failureMessage = computed(() => failure.value === 'expired' ? 'Your session expired. Sign in to monitor checkpoints.' :
   failure.value === 'denied' ? 'You do not have permission to monitor checkpoints.' :

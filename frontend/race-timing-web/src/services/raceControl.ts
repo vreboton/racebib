@@ -26,7 +26,7 @@ export interface EvidenceRow {
   actorUserId?: string
   reason?: string
 }
-interface Cutoff { status: string }
+interface Cutoff { status: string; limitSeconds: number }
 interface Visit {
   occurrenceId: string; sequence: number; name: string; crossingAtUtc: string | null
   observationId: string | null; gunElapsedMicroseconds: number | null; netElapsedMicroseconds: number | null
@@ -35,6 +35,7 @@ interface Visit {
 export interface RunnerRow {
   classification: string; revision: number; needsReview: boolean; bibConflict: boolean; warnings: string[]
   timing: {
+    cutoffBasis?: string; officialGunAtUtc?: string | null; individualStartAtUtc?: string | null
     registrationId: string; bibNumber: string; visits: Visit[]; raceCutoff: Cutoff | null
     provisionalFinish: { gunElapsedMicroseconds: number | null; netElapsedMicroseconds: number | null } | null
     readiness: { missingOfficialGun: boolean; missingIndividualStart: boolean; missingMandatoryOccurrences: string[] }

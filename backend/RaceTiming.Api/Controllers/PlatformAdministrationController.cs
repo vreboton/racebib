@@ -20,6 +20,37 @@ public sealed class PlatformAdministrationController(
 {
     public sealed record SetPlatformAdminRequest(bool IsAdministrator);
     public sealed record SetAccountStatusRequest(bool IsActive);
+    public sealed record ResetPasswordRequest(bool Generate, string? TemporaryPassword);
+
+    [HttpPost("users/{userId}/reset-password")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ResetPassword(string userId, ResetPasswordRequest request, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var actor = await users.GetUserAsync(User);
+        if (actor is not { IsActive: true } || !await users.IsInRoleAsync(actor, AppRoles.SystemAdministrator))
+            return Forbid();
+        var target = await users.FindByIdAsync(userId);
+        if (target is null) return NotFound();
+        if (request.Generate == (request.TemporaryPassword is not null))
+            return BadRequest(new ProblemDetails { Title = "Choose one temporary password method." });
+        var password = request.Generate ? PasswordSessions.Generate() : request.TemporaryPassword!;
+        if (password.Length > 256 || await users.CheckPasswordAsync(target, password))
+            return BadRequest(new ProblemDetails { Title = "Choose a different temporary password of up to 256 characters." });
+
+        var token = await users.GeneratePasswordResetTokenAsync(target);
+        var result = await users.ResetPasswordAsync(target, token, password);
+        if (!result.Succeeded) return BadRequest(new ProblemDetails { Title = "Password reset failed. Check the password policy and retry." });
+        await PasswordSessions.RequireChange(db, target.Id, ct);
+        // Invalidate cached permits on reconciliation without changing the generation
+        // recorded on pending observations or removing any checkpoint assignments.
+        var grants = await db.Set<CheckpointAssignment>().Where(x => x.UserId == target.Id && x.Active).ToListAsync(ct);
+        foreach (var grant in grants) grant.OfflinePolicyRevision = Guid.NewGuid();
+        audit.Record(User, "Platform.PasswordReset", "User", target.Id);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Ok(new { temporaryPassword = request.Generate ? password : null });
+    }
     public sealed record SetOrganizerStatusRequest(string Status);
     public sealed record UserRow(string Id, string? DisplayName, string? Email, bool IsActive, bool IsSystemAdministrator, DateTimeOffset? LockoutEnd);
     public sealed record Page<T>(IReadOnlyList<T> Items, int PageNumber, int PageSize, int TotalCount);

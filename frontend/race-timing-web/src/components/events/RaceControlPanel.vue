@@ -47,6 +47,7 @@
             <p v-if="row.needsReview" class="text-warning">Supporting evidence changed. Review this classification.</p>
             <p v-if="row.bibConflict" class="text-error">Reconcile the bib ownership before classifying as Finished.</p>
             <p v-if="warnings(row).length">{{ warnings(row).join(' · ') }}</p>
+            <p>Race cutoff · {{ runnerCutoff(row.timing.raceCutoff?.limitSeconds, row.timing.cutoffBasis, row.timing, zone) }}</p>
             <p>Provisional finish · Gun {{ elapsed(row.timing.provisionalFinish?.gunElapsedMicroseconds) }}
               · Net {{ elapsed(row.timing.provisionalFinish?.netElapsedMicroseconds) }}</p>
             <details v-if="tab === 'runners'" class="mt-2">
@@ -58,6 +59,7 @@
                   <td>{{ elapsed(visit.gunElapsedMicroseconds) }}</td><td>{{ elapsed(visit.netElapsedMicroseconds) }}</td>
                   <td>{{ elapsed(visit.segmentMicroseconds) }}</td>
                   <td>{{ visit.flags.map(label).join(', ') }} {{ visit.cutoff ? label(visit.cutoff.status) : '' }}
+                    {{ runnerCutoff(visit.cutoff?.limitSeconds, row.timing.cutoffBasis, row.timing, zone) }}
                     <v-btn v-if="visit.observationId" size="small" variant="text" @click="openResolution(visit.observationId)">Review</v-btn>
                   </td>
                 </tr></tbody>
@@ -120,6 +122,7 @@
 </template>
 
 <script setup lang="ts">
+import { runnerCutoff } from '../../services/cutoff'
 import { formatEventTime } from '../../services/eventTime'
 import type { CaptureDiagnostic } from '../../services/raceControl'
 import { computed, ref, watch } from 'vue'

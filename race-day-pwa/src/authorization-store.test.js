@@ -46,6 +46,17 @@ const clock = wall => () => [wall, 0]
 const capture = (db, candidate, id, wall = now + 2000, active = eligible) =>
   useAuthorization(db, operator, station, candidate, active, crossing(id), clock(wall))
 
+test('password reset policy rotation fences the old permit on reconnect and keeps pending captures', async t => {
+  const { one, two } = await fixture(t)
+  const previous = await read(one)
+  await capture(one, previous, 'before-reset')
+  const updated = { ...station, offlinePolicyRevision: 'after-reset' }
+  await reconcileAuthorization(two, operator, [updated], eligible)
+  assert.equal(await read(one, updated), null)
+  assert.equal(await capture(one, previous, 'stale-after-sync'), null)
+  assert.ok(await readCapture(two, operator, 'before-reset'))
+})
+
 test('two tabs cannot restore a revoked permit or lower another station watermark', async t => {
   const { one, two, install } = await fixture(t)
   await install(one, envelope('second', another), another)

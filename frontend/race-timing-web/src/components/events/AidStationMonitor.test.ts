@@ -6,6 +6,10 @@ import AidStationMonitor from './AidStationMonitor.vue'
 import { useAuthStore } from '../../stores/auth'
 import { raceOperationsApi, type OperationsRace, type OperationsSummary } from '../../services/raceOperations'
 
+vi.mock('../../services/api', () => ({ api: { get: async () => ({ data: {
+  races: [{ id: 'long', waves: [] }], setups: [{ raceId: 'long', cutoffBasis: 0 }],
+  guns: [{ raceId: 'long', waveId: null, gunAtUtc: '2026-12-17T03:00:00Z' }],
+} }) } }))
 vi.mock('../../services/raceOperations', () => ({ raceOperationsApi: { summary: vi.fn() } }))
 const visit = (occurrenceId: string, sequence: number) => ({
   physicalCheckpointName: 'Ridge Aid',
@@ -52,7 +56,7 @@ it('shows authoritative counts per visit and opens all occurrences of a physical
   expect(wrapper.findAll('tbody tr')).toHaveLength(3)
   const second = wrapper.findAll('tbody tr')[1]!
   for (const content of ['long-second', 'Inferred incoming / outstanding7', 'Known withdrawals1',
-    'Missing splits4', 'Unresolved observations3', 'Configured cutoff4h 0m 0s', 'Latest accepted crossingUnavailable'])
+    'Missing splits4', 'Unresolved observations3', 'Configured cutoff2026-12-17 15:00 (4hrs)', 'Latest accepted crossingUnavailable'])
     expect(second.text()).toContain(content)
   expect(wrapper.text()).toContain('Zero incoming does not clear a station for closure')
   await wrapper.findAll('.station-link')[0]!.trigger('click')

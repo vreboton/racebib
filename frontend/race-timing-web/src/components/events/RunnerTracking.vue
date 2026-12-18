@@ -67,7 +67,8 @@
             <p>{{ historyLabel(row.timing, snapshot.detail.runner, snapshot.detail.eventStatus) }}</p>
             <p>Elapsed {{ elapsed(snapshot.detail.runner.resultsBasis === 'Gun' ? row.timing.gunElapsedMicroseconds : row.timing.netElapsedMicroseconds) }}
               · Split {{ elapsed(row.timing.segmentMicroseconds) }}</p>
-            <p>Cutoff {{ row.timing.cutoff ? elapsed(row.timing.cutoff.limitSeconds * 1_000_000) + ' (' + snapshot.detail.cutoffBasis + ')' : 'Unavailable' }}
+            <p>{{ runnerCutoff(row.timing.cutoff?.limitSeconds, snapshot.detail.cutoffBasis, snapshot.detail.runner, zone) }}
+              <template v-if="row.timing.cutoff"> · {{ snapshot.detail.cutoffBasis }} cutoff</template>
               · Unresolved {{ row.unresolvedObservations }}</p>
             <details><summary>Occurrence ID</summary><span class="identifier">{{ row.timing.occurrenceId }}</span></details>
           </li>
@@ -82,6 +83,7 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { useRaceSnapshot } from '../../composables/useRaceOperations'
+import { runnerCutoff } from '../../services/cutoff'
 import { formatEventTime } from '../../services/eventTime'
 import { runnerOperationsApi, type RunnerProgress, type RunnerVisit, type RunnerPage } from '../../services/raceOperations'
 import { useAuthStore } from '../../stores/auth'

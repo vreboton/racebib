@@ -85,6 +85,16 @@ public sealed partial class MySqlApiIntegrationTests
         using var stale = Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Conflict);
         var checkedIn = await winner.Content.ReadFromJsonAsync<JsonElement>();
         var timestamp = checkedIn.GetProperty("checkedInAtUtc").GetDateTime();
+        var scopeUrl = $"{list}/check-in?search=Lina&raceId={raceId}";
+        var present = await first.GetFromJsonAsync<JsonElement>(scopeUrl + "&checkInStatus=checkedIn");
+        Assert.Equal(1, present.GetProperty("checkedIn").GetInt32());
+        Assert.Equal(id, Assert.Single(present.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var absent = await first.GetFromJsonAsync<JsonElement>(scopeUrl + "&checkInStatus=notCheckedIn");
+        Assert.Equal(1, absent.GetProperty("totalEligible").GetInt32());
+        Assert.Equal(0, absent.GetProperty("total").GetInt32());
+        Assert.Empty(absent.GetProperty("items").EnumerateArray());
+        var otherWave = await first.GetFromJsonAsync<JsonElement>(scopeUrl + $"&waveId={waveId}&checkInStatus=all");
+        Assert.Equal(0, otherWave.GetProperty("totalEligible").GetInt32());
         Assert.Equal(DateTimeKind.Utc, timestamp.Kind);
         Assert.Equal(2, checkedIn.GetProperty("version").GetInt64());
         Assert.Equal("registration_version_conflict",
@@ -187,6 +197,12 @@ public sealed partial class MySqlApiIntegrationTests
         db.Registrations.Add(missingBib);
         await db.SaveChangesAsync();
         var confirmed = entries.Single(x => x.RegistrationStatus == RegistrationStatus.Confirmed);
+        var eligible = await client.GetFromJsonAsync<JsonElement>($"{path}/check-in?checkInStatus=all");
+        Assert.Equal(1, eligible.GetProperty("totalEligible").GetInt32());
+        Assert.Equal(1, eligible.GetProperty("notCheckedIn").GetInt32());
+        Assert.Equal(confirmed.Id, Assert.Single(eligible.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        using var invalid = await client.GetAsync($"{path}/check-in?checkInStatus=invalid");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         foreach (var status in new[] { EventStatus.Draft, EventStatus.Published, EventStatus.Completed, EventStatus.Cancelled })
         {
@@ -212,12 +228,36 @@ public sealed partial class MySqlApiIntegrationTests
         using var inactive = await Check(confirmed);
         Assert.Equal(HttpStatusCode.Conflict, inactive.StatusCode);
         Assert.Contains("inactive", await inactive.Content.ReadAsStringAsync());
+        var inactivePage = await client.GetFromJsonAsync<JsonElement>($"{path}/check-in?checkInStatus=all");
+        Assert.Equal(0, inactivePage.GetProperty("totalEligible").GetInt32());
         Assert.All(await db.Registrations.AsNoTracking().Where(x => x.EventId == eventId).ToListAsync(), entry =>
         {
             Assert.Null(entry.CheckedInAtUtc);
             Assert.Equal(1, entry.Version);
         });
         Assert.False(await db.AuditRecords.AnyAsync(x => x.OrganizerId == organizerId && x.Action == "Registration.CheckedIn"));
+
+        race.Status = RecordStatus.Active;
+        var wave = new StartWave { RaceId = raceId, Name = "Early", Sequence = 1, StartAtUtc = race.StartAtUtc };
+        db.Add(wave);
+        db.Registrations.AddRange(Enumerable.Range(1, 31).Select(i => new Registration
+        {
+            EventId = eventId, OrganizerId = organizerId, RaceId = raceId, StartWaveId = wave.Id,
+            RegistrationStatus = RegistrationStatus.Confirmed, BibNumber = $"B{i:D3}",
+            Runner = new Runner { OrganizerId = organizerId, FirstName = "Wave", LastName = $"Runner{i:D3}" }
+        }));
+        await db.SaveChangesAsync();
+        var pageUrl = $"{path}/check-in?checkInStatus=notCheckedIn&raceId={raceId}&waveId={wave.Id}&search=Runner&page=2";
+        var page = await client.GetFromJsonAsync<JsonElement>(pageUrl);
+        Assert.Equal(31, page.GetProperty("totalEligible").GetInt32());
+        var last = Assert.Single(page.GetProperty("items").EnumerateArray());
+        using var saved = await client.PutAsJsonAsync($"{path}/{last.GetProperty("id").GetGuid()}/check-in", new { version = 1 });
+        saved.EnsureSuccessStatusCode();
+        var refreshed = await client.GetFromJsonAsync<JsonElement>(pageUrl);
+        Assert.Equal(1, refreshed.GetProperty("page").GetInt32());
+        Assert.Equal(1, refreshed.GetProperty("checkedIn").GetInt32());
+        Assert.Equal(30, refreshed.GetProperty("notCheckedIn").GetInt32());
+        Assert.Equal(30, refreshed.GetProperty("items").GetArrayLength());
 
         Task<HttpResponseMessage> Check(Registration entry) =>
             client.PutAsJsonAsync($"{path}/{entry.Id}/check-in", new { version = entry.Version });

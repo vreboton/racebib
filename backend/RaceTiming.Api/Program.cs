@@ -40,7 +40,8 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 })
 .AddRoles<IdentityRole>()
 .AddEntityFrameworkStores<RaceTimingDbContext>()
-.AddSignInManager();
+.AddSignInManager()
+.AddDefaultTokenProviders();
 
 builder.Services.AddControllers().AddJsonOptions(options =>
 {
@@ -87,7 +88,11 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             }
 
             var db = context.HttpContext.RequestServices.GetRequiredService<RaceTimingDbContext>();
-            if (await db.RevokedTokens.AnyAsync(x => x.JwtId == jwtId, context.HttpContext.RequestAborted))
+            var id = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            var version = context.Principal?.FindFirstValue(PasswordSessions.Claim);
+            if (id is null || await PasswordSessions.For(db, id).AnyAsync(
+                    x => version == null || x.Value != version, context.HttpContext.RequestAborted) ||
+                await db.RevokedTokens.AnyAsync(x => x.JwtId == jwtId, context.HttpContext.RequestAborted))
                 context.Fail("Token has been revoked.");
         }
     };

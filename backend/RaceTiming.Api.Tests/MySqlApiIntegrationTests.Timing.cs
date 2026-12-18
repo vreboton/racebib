@@ -131,6 +131,16 @@ public sealed partial class MySqlApiIntegrationTests
                 await Assert.ThrowsAsync<DbUpdateException>(() => constrainedDb.SaveChangesAsync());
             }
             var generation = await Grant(manager, stationPath, operatorAccount.Id);
+            var assigned = await station.GetFromJsonAsync<JsonElement>("/api/v1/me/timing-assignments");
+            var limits = assigned.EnumerateArray().Single(x => x.GetProperty("checkpointId").GetGuid() == aid)
+                .GetProperty("cutoffs");
+            Assert.Equal(2, limits.GetArrayLength());
+            Assert.Equal(3600, limits[0].GetProperty("cutoffDurationSeconds").GetInt32());
+            Assert.Equal(JsonValueKind.Null, limits[1].GetProperty("cutoffDurationSeconds").ValueKind);
+            var starts = limits[0].GetProperty("starts");
+            Assert.Equal(wave.Name, starts[1].GetProperty("waveName").GetString());
+            Assert.Equal(TimeSpan.FromMinutes(1), starts[1].GetProperty("gunUtc").GetDateTimeOffset() -
+                starts[0].GetProperty("gunUtc").GetDateTimeOffset());
             var device = Guid.NewGuid();
             using var forbidden = await second.GetAsync(stationPath + "/registrations?bib=0042");
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);

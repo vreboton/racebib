@@ -6,6 +6,9 @@ export interface PlatformOrganizer { id: string; name: string; slug: string; des
 export interface AuditRecord { id: string; actorUserId: string | null; actorIdentity: string | null; action: string; targetEntityType: string; targetEntityId: string; organizerId: string | null; timestampUtc: string; metadataJson: string | null }
 
 export const platformAdminApi = {
+  resetPassword: (id: string, temporaryPassword?: string) =>
+    api.post<{ temporaryPassword: string | null }>(`/platform/users/${encodeURIComponent(id)}/reset-password`,
+      { generate: temporaryPassword === undefined, temporaryPassword }),
   dashboard: () => api.get('/platform/dashboard'),
   users: (params: { search?: string; page?: number; pageSize?: number }) => api.get<Page<PlatformUser>>('/platform/users', { params }),
   userDetails: (id: string) => api.get(`/platform/users/${id}`),

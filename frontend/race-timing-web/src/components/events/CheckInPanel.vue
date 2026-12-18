@@ -3,9 +3,26 @@
     <v-card-title>Runner check-in</v-card-title>
     <v-card-text>
       <v-form id="check-in-search" class="d-flex flex-wrap align-center ga-2 mb-4" @submit.prevent="search">
-        <v-text-field v-model="query" label="Bib number or runner name" hide-details maxlength="120" />
+        <v-select label="Race" :model-value="raceId" :items="races" item-title="name" item-value="id"
+          clearable hide-details :disabled="busy" @update:model-value="selectRace" />
+        <v-select label="Start wave" :model-value="waveId" :items="waves" clearable hide-details
+          :disabled="busy || !waves.length" @update:model-value="selectWave" />
+        <v-text-field v-model="query" label="Bib number or runner name" hide-details maxlength="120" :disabled="busy" />
         <v-btn type="submit" color="primary" :disabled="busy">Search</v-btn>
+        <v-btn variant="text" :disabled="busy" @click="refresh">Refresh</v-btn>
       </v-form>
+      <p class="text-body-2 mb-2">Eligible runners have a confirmed registration, an active race and a bib.</p>
+      <div class="d-flex flex-wrap ga-2 mb-3" role="group" aria-label="Check-in status">
+        <v-btn v-for="filter in filters" :key="filter.value" class="flex-grow-1 text-none"
+          :variant="status === filter.value ? 'flat' : 'outlined'" color="primary"
+          :aria-pressed="status === filter.value" :disabled="busy" @click="selectStatus(filter.value)">
+          {{ filter.label }} · {{ summary?.[filter.count] ?? '—' }}
+        </v-btn>
+      </div>
+      <div v-if="summary" class="mb-4" role="status">
+        {{ completion }}% checked in
+        <v-progress-linear :model-value="completion" color="success" rounded aria-label="Check-in completion" />
+      </div>
       <v-alert v-if="error" type="error" class="mb-3">
         {{ error }}
         <v-btn v-if="refreshRequired" variant="text" :disabled="busy" @click="refresh">Refresh results</v-btn>
@@ -52,7 +69,8 @@
 
 <script setup lang="ts">
 import { formatEventTime } from '../../services/eventTime'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import type { Race } from '../../services/raceConfiguration'
 import { api } from '../../services/api'
 import { getApiError } from '../../services/events'
 
@@ -69,7 +87,23 @@ interface VerificationRow {
   canReverse: boolean
 }
 
-const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { zone: 'UTC' })
+const props = withDefaults(defineProps<{ eventId: string; zone?: string; races?: Race[] }>(), { zone: 'UTC', races: () => [] })
+const filters = [
+  { value: 'all', label: 'All runners', count: 'totalEligible' },
+  { value: 'checkedIn', label: 'Checked in', count: 'checkedIn' },
+  { value: 'notCheckedIn', label: 'Not checked in', count: 'notCheckedIn' },
+] as const
+type Status = typeof filters[number]['value']
+interface Summary { totalEligible: number; checkedIn: number; notCheckedIn: number }
+interface Results extends Summary { total: number; page: number; pageSize: number; items: VerificationRow[] }
+const summary = ref<Summary>()
+const completion = computed(() => summary.value?.totalEligible
+  ? Math.floor(summary.value.checkedIn * 1000 / summary.value.totalEligible) / 10 : 0)
+const status = ref<Status>('all')
+const raceId = ref<string | null>(null)
+const waveId = ref<string | null>(null)
+const waves = computed(() => props.races.filter(race => !raceId.value || race.id === raceId.value)
+  .flatMap(race => race.waves.map(wave => ({ title: race.name + ' · ' + wave.name, value: wave.id }))))
 const url = '/events/' + props.eventId + '/registrations'
 const statuses = ['Pending', 'Confirmed', 'Waitlisted', 'Withdrawn', 'DNF', 'DNS', 'Disqualified']
 const rows = ref<VerificationRow[]>([])
@@ -104,23 +138,52 @@ async function run(action: () => Promise<void>) {
   }
 }
 
-function loadPage(nextPage: number) {
-  return run(async () => {
-    const { data } = await api.get<{ total: number; pageSize: number; items: VerificationRow[] }>(url + '/check-in', {
-      params: { search: submittedQuery.value, page: nextPage },
-    })
-    rows.value = data.items
-    total.value = data.total
-    pageSize.value = data.pageSize
-    page.value = nextPage
-    refreshRequired.value = false
+async function fetchPage(nextPage: number) {
+  refreshRequired.value = true
+  const { data } = await api.get<Results>(url + '/check-in', {
+    params: { search: submittedQuery.value, page: nextPage, raceId: raceId.value, waveId: waveId.value,
+      checkInStatus: status.value },
   })
+  rows.value = data.items
+  summary.value = data
+  total.value = data.total
+  pageSize.value = data.pageSize
+  page.value = data.page
+  refreshRequired.value = false
+}
+
+function loadPage(nextPage: number) {
+  return run(() => fetchPage(nextPage))
+}
+
+function resetPage() {
+  rows.value = []
+  summary.value = undefined
+  total.value = 0
+  page.value = 1
+  return loadPage(1)
+}
+
+function selectRace(value: string | null) {
+  raceId.value = value
+  waveId.value = null
+  return resetPage()
+}
+
+function selectWave(value: string | null) {
+  waveId.value = value
+  return resetPage()
+}
+
+function selectStatus(value: Status) {
+  status.value = value
+  return resetPage()
 }
 
 function search() {
   if (busy.value) return
   submittedQuery.value = query.value.trim()
-  return loadPage(1)
+  return resetPage()
 }
 
 const refresh = () => loadPage(page.value)
@@ -143,9 +206,16 @@ function changeCheckIn(row: VerificationRow, reversalReason?: string) {
     const { data } = reversalReason
       ? await api.delete<VerificationRow>(endpoint, { data: { version: row.version, reason: reversalReason } })
       : await api.put<VerificationRow>(endpoint, { version: row.version })
-    rows.value = rows.value.map(item => item.id === row.id ? data : item)
+    rows.value = status.value === 'all' ? rows.value.map(item => item.id === row.id ? data : item)
+      : rows.value.filter(item => item.id !== row.id)
+    if (summary.value) {
+      const delta = data.checkedInAtUtc ? 1 : -1
+      summary.value.checkedIn += delta
+      summary.value.notCheckedIn -= delta
+    }
     reversing.value = null
     notice.value = reversalReason ? 'Check-in reversed.' : row.firstName + ' ' + row.lastName + ' checked in.'
+    await fetchPage(page.value)
   })
 }
 
@@ -153,6 +223,10 @@ onMounted(refresh)
 </script>
 
 <style scoped>
+#check-in-search :deep(.v-input) {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
 .runner {
   display: flex;
   align-items: center;
