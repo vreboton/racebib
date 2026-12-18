@@ -1,4 +1,6 @@
 import { permitMatchesAssignment, permitTime } from './station-permit.js'
+import { stationCutoffs } from './cutoff.js'
+import { historyPage, needsAttention, newest } from './history.js'
 import { authorizationRevision, confirmOnlineAuthorization, installAuthorization, invalidateAuthorization, readAuthorization,
   reconcileAuthorization, selectAuthorizationAccount, stationKey, useAuthorization, useOnlineAuthorization } from './authorization-store.js'
 import { clockSample, clockWarning, createCapture, prepareSubmission } from './capture.js'
@@ -24,6 +26,8 @@ export function startCheckpoint() {
   let assignments = []
   let assignmentsLoaded = false
   let rows = []
+  const history = el('history')
+  let page = 1
   let database
   let savingCaptures = 0
   const savingBibs = new Set()
@@ -289,6 +293,12 @@ export function startCheckpoint() {
     renderAssignments('', '')
     session = operator
     rows = []
+    if (history.open) history.close()
+    el('history-list').replaceChildren()
+    el('history-range').textContent = ''
+    el('history-search').value = el('history-status').value = ''
+    el('history-sort').value = 'newest'
+    page = 1
     el('login').hidden = Boolean(operator)
     el('station').hidden = !operator
     el('signin-required').hidden = !operator || Boolean(operator.accessToken)
@@ -365,7 +375,11 @@ export function startCheckpoint() {
     renderCheckpoints(eventSelect.value === previousEvent ? previousCheckpoint : '')
   }
 
-  const queueFull = () => rows.filter(row => !row.receipt && row.state !== 'Rejected').length + savingCaptures >= maximumPending
+  const queueFull = () => {
+    let count = savingCaptures
+    for (const row of rows) if (!row.receipt && row.state !== 'Rejected' && ++count >= maximumPending) return true
+    return count >= maximumPending
+  }
   function remainingPermitTime(permit = selectedPermit()) {
     return permit ? permit.claims.expiresAt * 1000 - permitTime(permit, Date.now(), performance.now()) : 0
   }
@@ -417,6 +431,29 @@ export function startCheckpoint() {
     el('station-time').textContent = 'Device ' + local + (eventTime ? ' | Event ' + eventTime : '')
   }
 
+  let lastCutoffStation
+  let lastCutoffOnline
+  function renderCutoffs(station, online) {
+    if (lastCutoffStation === station && lastCutoffOnline === online) return
+    const panel = el('cutoff-panel')
+    if (lastCutoffStation?.checkpointId !== station?.checkpointId) panel.open = false
+    lastCutoffStation = station
+    lastCutoffOnline = online
+    const line = el('single-cutoff')
+    panel.hidden = line.hidden = true
+    line.textContent = el('cutoff-list').textContent = ''
+    if (!station) return
+    let rows
+    try { rows = stationCutoffs(station) } catch { rows = ['Cutoff unavailable'] }
+    const single = rows.length === 1
+    panel.hidden = single
+    line.hidden = !single
+    const prefix = online ? '' : 'Cached · '
+    if (single) line.textContent = prefix + 'Cutoff · ' + rows[0]
+    else el('cutoff-summary').textContent = prefix + 'Checkpoint cutoffs (' + rows.length + ')'
+    el('cutoff-list').textContent = single ? '' : rows.join('\n')
+  }
+
   function updateStatus() {
     if (!document || !el('station-time')) return
     updateStationTime()
@@ -426,6 +463,7 @@ export function startCheckpoint() {
     const station = selectedAssignment()
     el('event-name').textContent = station?.eventName || 'No active station'
     el('checkpoint-name').textContent = station?.name || 'Choose a checkpoint in settings'
+    renderCutoffs(stationDenied(station) ? undefined : station, online)
     el('connection').textContent = connection
     el('connection').classList.toggle('valid', online)
     let detail = canCapture() ? 'Capture enabled' : 'Capture paused'
@@ -704,16 +742,26 @@ export function startCheckpoint() {
     const operator = session
     draining = true
     try {
-      const saved = await loadAccountCaptures(await database, operator.user.id, sessionStorage)
+      const db = await database
       if (session !== operator) return
+      const saved = await loadAccountCaptures(db, operator.user.id, sessionStorage, {
+        total: rows.length, pending: rows.filter(row => !row.receipt).map(row => row.observationId),
+      })
+      if (session !== operator) return
+      // Merge one account snapshot before awaiting network I/O. A capture may
+      // have committed while the read was in flight, or be mid-selection.
+      if (saved.length) {
+        const byId = new Map(rows.map(row => [row.observationId, row]))
+        for (const row of saved) {
+          const local = byId.get(row.observationId)
+          if (!local || (!processing.has(row.observationId) && !savingSelections.has(local) &&
+            row.revision > local.revision)) byId.set(row.observationId, row)
+        }
+        rows = [...byId.values()].sort(newest)
+      }
       for (const row of saved.reverse()) {
         if (session !== operator || !canSync()) break
-        if (!processing.has(row.observationId) && !savingSelections.has(rows.find(entry => entry.observationId === row.observationId))) {
-          const index = rows.findIndex(entry => entry.observationId === row.observationId)
-          if (index < 0) rows.unshift(row)
-          else if (row.revision >= rows[index].revision) rows[index] = row
-        }
-        if (['Saved locally', 'Retry needed'].includes(row.state)) await processCapture(operator, row, { force })
+        if (!row.receipt && ['Saved locally', 'Retry needed'].includes(row.state)) await processCapture(operator, row, { force })
       }
       if (session === operator) {
         showSyncResult ||= force
@@ -743,39 +791,91 @@ export function startCheckpoint() {
   function render() {
     updateStatus()
     const root = el('captures')
-    root.replaceChildren()
-    const recorded = rows.filter(row => row.receipt)
+    let recorded = 0
+    let lastSync = 0
+    let attention = 0
+    for (const row of rows) {
+      if (needsAttention(row)) attention++
+      if (row.receipt) {
+        recorded++
+        lastSync = Math.max(lastSync, row.syncedAt || 0)
+      }
+    }
     el('total-count').textContent = rows.length
-    el('synced-count').textContent = recorded.length
-    el('pending-count').textContent = rows.length - recorded.length
+    el('synced-count').textContent = recorded
+    el('pending-count').textContent = rows.length - recorded
     if (showSyncResult) {
       el('sync-status').textContent = !syncSupported() ? 'Synchronization blocked. Check Web Locks access.'
-        : recorded.length < rows.length ? 'Some captures are still pending. Check the list below.'
+        : recorded < rows.length ? 'Some captures are still pending. Check View All Captures.'
         : rows.length ? 'All captures acknowledged.' : 'No captures to synchronize.'
     }
-    const latest = rows.reduce((last, row) => !last || row.observedAtUtc > last.observedAtUtc ? row : last, null)
+    const latest = rows[0]
     el('latest').textContent = latest
       ? '#' + latest.bib + ' · ' + formatStationTime(new Date(latest.observedAtUtc), latest.assignment.timeZoneId ?? 'UTC', true) +
         ' · ' + latest.assignment.eventName + ' / ' + latest.assignment.name
       : 'No crossings yet'
-    const attention = rows.filter(row => ['Rejected', 'Choose visit'].includes(row.state) ||
-      (row.receipt && row.receipt.outcome !== 'Accepted')).length
-    const lastSync = recorded.reduce((latest, row) => Math.max(latest, row.syncedAt || 0), 0)
-    el('queue-summary').textContent = rows.length - recorded.length + ' pending | ' +
-      recorded.length + ' recorded | ' + attention + ' require attention' +
+    el('queue-summary').textContent = rows.length - recorded + ' pending | ' +
+      recorded + ' recorded | ' + attention + ' require attention' +
       (lastSync ? ' | Last synchronized ' + new Date(lastSync).toLocaleString() : '')
 
-    if (!rows.length) {
+    renderList(root, rows.slice(0, 20), 'No captures stored for this account.')
+    if (history.open) renderHistory()
+  }
+
+  function renderHistory() {
+    const result = historyPage(rows, el('history-search').value, el('history-status').value, el('history-sort').value, page)
+    page = result.page
+    el('history-prev').disabled = page === 1
+    el('history-next').disabled = page === result.pages
+    el('history-range').textContent = result.total
+      ? (result.offset + 1) + '–' + (result.offset + result.items.length) + ' of ' + result.total
+      : '0 captures'
+    renderList(el('history-list'), result.items, rows.length ? 'No matching captures.' : 'No captures stored for this account.')
+  }
+
+  function changePage(next) {
+    page = next
+    renderHistory()
+    history.scrollTop = 0
+  }
+  el('view-captures').addEventListener('click', () => {
+    renderHistory()
+    history.showModal()
+    el('close-history').focus()
+  })
+  el('close-history').addEventListener('click', () => history.close())
+  history.addEventListener('close', () => {
+    if (history.open) return
+    el('history-list').replaceChildren()
+    if (session && !setup.open) el('bib').focus({ preventScroll: true })
+  })
+  el('history-prev').addEventListener('click', () => changePage(page - 1))
+  el('history-next').addEventListener('click', () => changePage(page + 1))
+  el('history-search').addEventListener('input', () => changePage(1))
+  for (const id of ['history-status', 'history-sort']) el(id).addEventListener('change', () => changePage(1))
+
+  function renderList(root, visible, emptyText) {
+    if (!visible.length) {
       const item = document.createElement('li')
-      item.textContent = 'No captures stored for this account.'
-      root.append(item)
+      item.textContent = emptyText
+      root.replaceChildren(item)
       return
     }
     const operator = session
-    const recent = recorded.slice(0, 30)
-    const pending = rows.filter(row => !row.receipt)
-    for (const row of [...pending, ...recent]) {
+    const existing = new Map(Array.from(root.children, node => [node.dataset.id, node]))
+    let index = 0
+    for (const row of visible) {
+      const previous = existing.get(row.observationId)
+      const signature = JSON.stringify([row.revision, row.state, row.message, row.selectedOccurrenceId,
+        savingSelections.has(row), canSync(), storageFailed])
+      if (previous?.dataset.signature === signature) {
+        if (root.children[index] !== previous) root.insertBefore(previous, root.children[index] ?? null)
+        index++
+        continue
+      }
       const item = document.createElement('li')
+      item.dataset.id = row.observationId
+      item.dataset.signature = signature
       const title = document.createElement('strong')
       const labels = { Rejected: 'Requires operator action', 'Looking up bib': 'Awaiting bib lookup',
         Submitting: 'Synchronizing', 'Choose visit': 'Choose visit to continue' }
@@ -827,8 +927,9 @@ export function startCheckpoint() {
         appendButton(item, 'Retry capture', () => {
           void processCapture(operator, row, { force: true })
         })
-      root.append(item)
+      root.insertBefore(item, root.children[index++] ?? null)
     }
+    while (root.children.length > index) root.lastElementChild.remove()
   }
 
   el('login').addEventListener('submit', async event => {
@@ -925,10 +1026,14 @@ export function startCheckpoint() {
     savingCaptures -= 1
     if (session !== operator) return
     if (!saved) { render(); return }
-    rows.unshift(row)
+    // A simultaneous drain may already have seen this durable insert.
+    if (!rows.some(entry => entry.observationId === row.observationId)) {
+      rows.unshift(row)
+      if (rows.length > 1 && newest(row, rows[1]) > 0) rows.sort(newest)
+    }
     if (bibInput.value === entered) {
       bibInput.value = ''
-      if (!setup.open && el('login').hidden) bibInput.focus()
+      if (!setup.open && !history.open && el('login').hidden) bibInput.focus()
     }
     showSyncResult = false
     el('sync-status').textContent = ''

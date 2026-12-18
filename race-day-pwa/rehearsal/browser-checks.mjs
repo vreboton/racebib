@@ -16,6 +16,8 @@ for (const file of await readdir(dist, { recursive: true })) {
 }
 
 const assignment = { eventId: 'test-event', checkpointId: 'test-checkpoint', name: 'Aid',
+  cutoffs: [{ raceName: 'Trail', sequence: 2, name: 'Aid', basis: 'Gun', cutoffDurationSeconds: 16200,
+    starts: [{ gunUtc: '2026-12-17T10:30:00Z' }] }],
   eventName: 'Synthetic event', entryOpen: true, generation: 'test-grant', timeZoneId: 'UTC', offlinePolicyRevision: 'test-policy',
   operationalStartUtc: '2020-01-01T00:00:00Z', operationalEndUtc: '2099-01-01T00:00:00Z' }
 const attempts = []
@@ -121,6 +123,7 @@ try {
   await sending.goto(origin)
   await sending.waitForFunction(async () => (await caches.keys()).some(key => key.endsWith('-2')))
   await sending.getByText(/1 pending/).waitFor()
+  await sending.getByText(/Cached · Cutoff · Trail · 2. Aid · 2026-12-17 15:00 \(4hrs 30mins\)/).waitFor()
   await context.unroute('**/api/**')
   await sending.getByRole('button', { name: 'Sign in to sync' }).click()
   await signIn(sending)
@@ -187,6 +190,7 @@ try {
   console.log('Verified touch Sync now recovery after a transient Web Lock denial in Pixel 5 emulation.')
   await checkKeyboard(browser, 'Desktop Chrome')
   await checkKeyboard(browser, 'Pixel 5')
+  await checkHistory(browser)
   if (process.env.REHEARSAL_WEBKIT === 'true') {
     const safari = await webkit.launch()
     try { await checkKeyboard(safari, 'iPhone 13') } finally { await safari.close() }
@@ -197,6 +201,109 @@ try {
   server.close()
 }
 
+async function checkHistory(engine) {
+  const context = await engine.newContext(devices['Pixel 5'])
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    await page.goto(origin)
+    await signIn(page)
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+    await context.setOffline(true)
+    const firstAttempt = attempts.length
+    let previous = 0
+    for (const count of [0, 19, 20, 21, 50, 51, 1000, 5000, 10000]) {
+      await page.evaluate(async ({ previous, count, assignment }) => {
+        const db = await new Promise(resolve => {
+          const request = indexedDB.open('racebib-checkpoint')
+          request.onsuccess = () => resolve(request.result)
+        })
+        const tx = db.transaction('captures', 'readwrite')
+        for (let i = previous; i < count; i++) {
+          const observationId = crypto.randomUUID()
+          const pending = i === 0 || i === 49 || i === 500
+          tx.objectStore('captures').add({
+            accountId: 'operator', assignment, observationId, key: crypto.randomUUID(), deviceId: 'fixture',
+            revision: 1, retryCount: 0, bib: String(i).padStart(5, '0'),
+            observedAtUtc: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(),
+            state: pending ? 'Saved locally' : 'Recorded',
+            receipt: pending ? null : { observationId, outcome: 'Accepted' },
+          })
+        }
+        await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject })
+        db.close()
+      }, { count, previous, assignment })
+      previous = count
+      await page.reload()
+      await page.waitForFunction(n => document.querySelector('#total-count')?.textContent === String(n) &&
+        document.querySelector('#checkpoint-name')?.textContent === 'Aid', count, { polling: 10 })
+      const metrics = await page.evaluate(() => {
+        const load = performance.now()
+        document.querySelector('#view-captures').click()
+        const dialog = document.querySelector('#history')
+        const open = performance.now()
+        const fit = dialog.offsetWidth === innerWidth && Math.abs(dialog.offsetHeight - innerHeight) < 2 &&
+          dialog.scrollWidth <= dialog.clientWidth
+        const input = document.querySelector('#history-search')
+        const begin = performance.now()
+        input.value = '00001'
+        input.dispatchEvent(new Event('input'))
+        const matches = document.querySelectorAll('#history-list li[data-id]').length
+        const search = performance.now() - begin
+        input.value = ''
+        input.dispatchEvent(new Event('input'))
+        return { load: Math.round(load), open: Math.round(open - load), search: Math.round(search), fit, matches }
+      })
+      assert.ok(metrics.fit, 'Full-screen history must fit mobile viewport')
+      assert.equal(metrics.matches, count ? 1 : 0)
+      assert.equal(await page.locator('#captures li[data-id]').count(), Math.min(count, 20))
+      assert.equal(await page.locator('#history-list li[data-id]').count(), Math.min(count, 50))
+      const pending = [0, 49, 500].filter(i => i < count).length
+      assert.equal(await page.locator('#pending-count').textContent(), String(pending))
+      assert.equal(await page.locator('#synced-count').textContent(), String(count - pending))
+      if (count) assert.ok((await page.locator('#captures strong').first().textContent()).includes(String(count - 1).padStart(5, '0')))
+      assert.equal(await page.locator('#history-next').isDisabled(), count <= 50)
+      if (count > 50) {
+        await page.locator('#history-next').click()
+        assert.equal(await page.locator('#history-list li[data-id]').count(), Math.min(count - 50, 50))
+      }
+      console.log('Device captures', count, 'reload/open/search ms', metrics.load, metrics.open, metrics.search)
+      if (count !== 10000) await page.locator('#close-history').click()
+    }
+    await page.selectOption('#history-sort', 'oldest')
+    assert.match(await page.locator('#history-list strong').first().textContent(), /Bib 00000/)
+    await page.selectOption('#history-status', 'synced')
+    await page.fill('#history-search', '09999')
+    await page.locator('#close-history').click()
+    await page.locator('#view-captures').click()
+    assert.equal(await page.locator('#history-list li[data-id]').count(), 1)
+    await context.setOffline(false)
+    await page.waitForFunction(() => document.querySelector('#synced-count').textContent === '10000')
+    assert.deepEqual(attempts.slice(firstAttempt).map(x => JSON.parse(x.body).bibNumber).sort(), ['00000', '00049', '00500'])
+    assert.equal(await page.locator('#history-list li[data-id]').count(), 1)
+    await page.locator('#close-history').click()
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    await page.route('**/observations', async route => { await gate; await route.continue() }, { times: 1 })
+    await page.fill('#bib', 'A-0042')
+    await page.press('#bib', 'Enter')
+    await page.locator('#view-captures').click()
+    await page.fill('#history-search', 'a-0042')
+    await page.selectOption('#history-status', 'pending')
+    await page.locator('#history-list').getByText(/A-0042 .* Synchronizing/).waitFor()
+    assert.equal(await page.locator('#pending-count').textContent(), '1')
+    await page.locator('#close-history').click()
+    await page.locator('#view-captures').click()
+    release()
+    await page.waitForFunction(() => document.querySelector('#synced-count').textContent === '10001')
+    assert.equal(await page.locator('#history-list li[data-id]').count(), 0)
+    await page.locator('#close-history').click()
+    await page.waitForFunction(() => document.activeElement === document.querySelector('#bib'))
+    assert.match(await page.locator('#captures strong').first().textContent(), /A-0042/)
+    assert.equal(await page.locator('#captures li').count(), 20)
+  } finally { await context.close() }
+}
+
 async function checkKeyboard(engine, profile) {
   const context = await engine.newContext(devices[profile])
   try {
@@ -205,6 +312,7 @@ async function checkKeyboard(engine, profile) {
     await page.goto(origin)
     await signIn(page)
     assert.equal(await page.locator('#capture .keypad').count(), 0)
+    await page.getByText(/Trail · 2. Aid · 2026-12-17 15:00/).waitFor()
     const input = page.getByLabel('Runner bib')
     const button = name => page.getByRole('button', { name, exact: true })
     const click = locator => devices[profile].hasTouch ? locator.tap() : locator.click()

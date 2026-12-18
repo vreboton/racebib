@@ -44,6 +44,11 @@
             <div class="badges"><span id="connection"></span><span id="permit-badge"></span></div>
             <p id="station-time"></p>
             <p id="clock" role="status"></p>
+            <p id="single-cutoff" hidden></p>
+            <details id="cutoff-panel" hidden>
+              <summary id="cutoff-summary"></summary>
+              <div id="cutoff-list"></div>
+            </details>
           </div>
           <p id="sync-compatibility" class="warning" role="status" hidden>
             Web Locks is unavailable. Captures can still be saved on this device.
@@ -77,9 +82,47 @@
               <p id="queue-summary" role="status"></p>
             </section>
           </div>
-          <h2>Device captures</h2>
-          <p>All stations for this account · Pending and the last 30 synchronized records</p>
-          <ul id="captures" aria-live="polite"></ul>
+          <div class="history-heading">
+            <h2>Device captures</h2>
+            <button id="view-captures" type="button" aria-haspopup="dialog" aria-controls="history">View All Captures</button>
+          </div>
+          <p>Latest 20 · All stations for this account</p>
+          <ul id="captures" class="capture-list" aria-live="polite"></ul>
+          <dialog id="history" aria-labelledby="history-title">
+            <div class="history-heading">
+              <h2 id="history-title">All device captures</h2>
+              <button id="close-history" type="button">Close</button>
+            </div>
+            <div class="history-filters">
+              <label>Search captures
+                <input id="history-search" type="search" autocomplete="off" placeholder="Bib, event or station" />
+              </label>
+              <label>Status
+                <select id="history-status">
+                  <option value="">All statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="synced">Synchronized</option>
+                  <option value="attention">Needs attention</option>
+                  <option>Retry needed</option>
+                  <option>Choose visit</option>
+                  <option>Rejected</option>
+                </select>
+              </label>
+              <label>Sort by
+                <select id="history-sort">
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="bib">Bib number</option>
+                </select>
+              </label>
+            </div>
+            <nav class="history-pages" aria-label="Capture pages">
+              <button id="history-prev" type="button">Previous</button>
+              <span id="history-range" role="status"></span>
+              <button id="history-next" type="button">Next</button>
+            </nav>
+            <ul id="history-list" class="capture-list"></ul>
+          </dialog>
         </section>
       </div>
     </v-main>

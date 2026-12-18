@@ -18,7 +18,7 @@ h3 { margin: 1rem 0 .5rem; font-size: 1rem; }
 p { font-size: .875rem; margin: .32rem 0; }
 p:empty { display: none; }
 #shell-status, #bib-hint, #queue-summary { font-size: .78rem; color: #435e53; }
-#login, #capture, .summary, #captures li, #setup {
+#login, #capture, .summary, .capture-list li, #setup {
   color: #102923;
   background: white;
   border: 1px solid #c8d8d0;
@@ -47,6 +47,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 #notice, .warning { background: #fff0c4; color: #4a3200; padding: .6rem; border-radius: .5rem; }
 .station-info { background: #0b382f; color: white; border-radius: .9rem; padding: .65rem .9rem; }
 .station-info h2 { font-size: 1.45rem; }
+#cutoff-panel, #single-cutoff { grid-column: 1 / -1; overflow-wrap: anywhere; color: #ffe7ae; }
+#cutoff-summary { font-weight: 700; padding: .4rem 0; cursor: pointer; }
+#cutoff-list { white-space: pre-line; }
 #event-name { margin: 0; color: #c5e6d7; font-weight: 600; }
 .badges { flex-wrap: wrap; margin: .45rem 0; gap: .4rem; }
 .badges span { padding: .18rem .6rem; border-radius: 2rem; font-weight: 700; background: #ffe7ae; color: #523807; font-size: .83rem; }
@@ -70,10 +73,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .counts dd { font-size: 1.55rem; line-height: 1.2; font-weight: 750; }
 #sync-now { width: 100%; background: white; color: #12573f; border: 2px solid; padding-inline: .45rem; }
 #sync-now:active:not(:disabled) { background: #12573f; color: white; }
-#captures { padding: 0; list-style: none; }
-#captures li { margin: .6rem 0; }
-#captures button { margin: .3rem .3rem 0 0; }
-#captures summary { cursor: pointer; padding: .5rem 0; }
+.capture-list { padding: 0; list-style: none; }
+.capture-list li { margin: .6rem 0; }
+.capture-list button { margin: .3rem .3rem 0 0; }
+.capture-list summary { cursor: pointer; padding: .5rem 0; }
 @media (min-width: 22rem) and (max-width: 39.99rem), (orientation: landscape) and (max-height: 34rem) {
   .summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
   .summary h2, .summary p { grid-column: 1 / -1; margin: 0; }
@@ -90,4 +93,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   #capture { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
   .station-info { padding: .45rem .75rem; }
   #capture { padding: .55rem; }
+}
+.history-heading, .history-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.history-heading { margin-top: 1rem; }
+#history { margin: auto; width: min(54rem, 96vw); height: 90vh; height: 90dvh; border: 0; border-radius: 1rem; padding: 0 1rem 1rem; overflow: auto; overscroll-behavior: contain; color: inherit; background: #f3f7f5; }
+#history::backdrop { background: #061d19a8; }
+#history .history-heading { position: sticky; top: 0; background: inherit; margin: 0; padding: .6rem 0; z-index: 1; }
+.history-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
+.history-filters label { min-width: 0; }
+.history-pages span { flex: 1; text-align: center; }
+@media (max-width: 48rem), (max-height: 32rem) {
+  #history { width: 100%; height: 100vh; height: 100dvh; max-width: none; max-height: none; border-radius: 0; padding: env(safe-area-inset-top) .75rem max(.75rem, env(safe-area-inset-bottom)); }
 }

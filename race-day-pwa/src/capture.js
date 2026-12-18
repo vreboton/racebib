@@ -23,8 +23,11 @@ export function loadCaptures(storage, key) {
 export function createCapture(assignment, bib, deviceId, { now = Date.now, uuid = () => crypto.randomUUID() } = {}) {
   const observedAtUtc = new Date(now()).toISOString()
   if (!bibPattern.test(bib)) throw new Error('Enter a bib with 1–32 letters, digits, hyphens, or underscores.')
+  // Display-only schedules stay in the assignment snapshot, never in the durable queue.
+  const station = { ...assignment }
+  delete station.cutoffs
   return {
-    assignment: { ...assignment }, bib, deviceId, observedAtUtc, observationId: uuid(),
+    assignment: station, bib, deviceId, observedAtUtc, observationId: uuid(),
     key: uuid(), state: 'Saved locally',
   }
 }

@@ -1,4 +1,5 @@
 import { loadCaptures } from './capture.js'
+import { newest } from './history.js'
 
 export function openCaptureStore() {
   return new Promise((resolve, reject) => {
@@ -35,7 +36,7 @@ function transact(db, mode, operation) {
   })
 }
 
-export async function loadAccountCaptures(db, accountId, legacyStorage) {
+export async function loadAccountCaptures(db, accountId, legacyStorage, known) {
   const legacyKey = 'racebib.checkpoint.captures.' + accountId
   const legacy = loadCaptures(legacyStorage, legacyKey)
   if (legacy.some(row => typeof row.observationId !== 'string' || typeof row.observedAtUtc !== 'string')) {
@@ -57,10 +58,36 @@ export async function loadAccountCaptures(db, accountId, legacyStorage) {
     legacyStorage.removeItem(legacyKey)
   }
   return transact(db, 'readonly', (captures, finish) => {
-    const request = captures.index('account').getAll(accountId)
-    request.onsuccess = () => finish(request.result.map(row =>
-      ['Looking up bib', 'Submitting'].includes(row.state) ? { ...row, state: 'Retry needed' } : row
-    ).sort((first, second) => second.observedAtUtc.localeCompare(first.observedAtUtc)))
+    const index = captures.index('account')
+    function complete(records) {
+      finish(records.map(row =>
+        ['Looking up bib', 'Submitting'].includes(row.state) ? { ...row, state: 'Retry needed' } : row
+      ).sort(newest))
+    }
+    function read() {
+      const request = index.getAll(accountId)
+      request.onsuccess = () => complete(request.result)
+    }
+    // Receipts are terminal and this store is append-only. When no other tab
+    // has added a capture, refresh just the pending keys in the same transaction.
+    // Use a bulk read for a large backlog instead of thousands of IDB requests.
+    if (!known || known.pending.length > 200) return read()
+    const count = index.count(accountId)
+    count.onsuccess = () => {
+      if (count.result !== known.total) return read()
+      if (!known.pending.length) return finish([])
+      const records = []
+      for (const id of known.pending) {
+        const request = captures.get([accountId, id])
+        request.onsuccess = () => {
+          records.push(request.result)
+          if (records.length === known.pending.length) {
+            if (records.every(Boolean)) complete(records)
+            else read()
+          }
+        }
+      }
+    }
   })
 }
 

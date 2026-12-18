@@ -262,7 +262,8 @@ async function rehearseOnline(admin, { event, base, gate, aid, operatorEmail, sc
   await bib.press('Enter')
   await capture('0042', 2)
   await page.getByText('Bib 0042 · Recorded', { exact: true }).waitFor()
-  const earlier = page.locator('#captures li').first()
+  // Acknowledging the newer crossing must not promote the older pending row.
+  const earlier = page.locator('#captures li').nth(1)
   await earlier.locator('select').selectOption({ index: 1 })
   await earlier.getByRole('button', { name: 'Submit selected visit' }).click()
   await earlier.getByText(/Recorded/).waitFor()
@@ -386,6 +387,9 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
     await page.getByText(/minutes remaining/).waitFor()
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+    const limits = await page.locator('#cutoff-list').textContent()
+    assert.match(limits, /Race · \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(1min\)/)
+    assert.match(limits, /No cutoff/)
     await context.setOffline(true)
     for (const bib of ['0042', '0043', '9999']) {
       const input = page.getByLabel('Runner bib')
@@ -403,6 +407,8 @@ async function rehearseOffline(admin, { event, base, timing, aid, operatorEmail,
     page = context.pages()[0]
     await page.goto(checkpointOrigin)
     await assertPending(page, 'restart')
+    assert.equal(await page.locator('#cutoff-list').textContent(), limits)
+    assert.match(await page.locator('#cutoff-summary').textContent(), /Cached/)
     await page.getByRole('button', { name: 'Checkpoint setup' }).click()
     assert.equal(await page.getByLabel('Assigned Checkpoint').inputValue(), aid.id)
     await page.getByRole('button', { name: 'Done', exact: true }).click()
