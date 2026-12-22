@@ -392,7 +392,7 @@ public sealed class MySqlTestData(IServiceProvider services) : IAsyncDisposable
         return organizer.Id;
     }
 
-    public async Task<Guid> CreateEventAsync(Guid organizerId)
+    public async Task<Guid> CreateEventAsync(Guid organizerId, EventStatus status = EventStatus.Draft)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
@@ -401,6 +401,7 @@ public sealed class MySqlTestData(IServiceProvider services) : IAsyncDisposable
         var item = new Event
         {
             OrganizerId = organizerId,
+            Status = status,
             Name = $"Integration Event {suffix[..8]}",
             Slug = $"integration-event-{suffix}",
             OrganizerName = "Integration Organizer",

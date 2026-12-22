@@ -601,7 +601,10 @@ export function startCheckpoint() {
       row.message = 'Checkpoint access changed. Ask Race Control to review this locally saved capture.'
     }
     if (error.status === 404 && phase === 'lookup') {
-      row.message = 'Bib was not found at this checkpoint. Ask Race Control to reconcile the locally saved capture.'
+      row.lookupMiss = true
+      row.message = error.code === 'checkpoint_not_armed'
+        ? 'No armed timing visits here. Ask Race Control to arm timing, then recheck this saved bib.'
+        : 'Bib missing from this checkpoint roster. Verify the bib and race with Race Control before rechecking.'
     }
     row.lastSyncError = row.message
     if (session === operator && !navigator.onLine) connected = false
@@ -611,7 +614,15 @@ export function startCheckpoint() {
     }
   }
 
+  // Earlier builds persisted only this message for a failed lookup.
+  const legacyLookupMiss = 'Bib was not found at this checkpoint. Ask Race Control to reconcile the locally saved capture.'
+  function canRecheck(row) {
+    return row.state === 'Rejected' && !row.receipt && !row.body && !row.registration &&
+      (row.lookupMiss === true || row.message === legacyLookupMiss)
+  }
+
   async function lookup(operator, row) {
+    delete row.lookupMiss
     row.state = 'Looking up bib'
     row.message = ''
     render()
@@ -690,7 +701,7 @@ export function startCheckpoint() {
     if (await persist(operator, row) && session === operator) render()
   }
 
-  async function processCapture(operator, candidate, { force = false, visit } = {}) {
+  async function processCapture(operator, candidate, { force = false, visit, recheck = false } = {}) {
     if (!canSync() || session !== operator || processing.has(candidate.observationId)) return
     const locks = navigator.locks
     processing.add(candidate.observationId)
@@ -704,7 +715,8 @@ export function startCheckpoint() {
           storageFailure(operator, error)
           return
         }
-        if (session !== operator || !canSync() || !row || row.receipt || row.state === 'Rejected' ||
+        if (session !== operator || !canSync() || !row || row.receipt ||
+          (recheck ? !canRecheck(row) || !assignmentsLoaded : row.state === 'Rejected') ||
           (row.state === 'Choose visit' && visit === undefined) ||
           (!force && row.nextAttemptAt > Date.now())) return
 
@@ -923,6 +935,10 @@ export function startCheckpoint() {
           if (session === operator) render()
         })
       }
+      if (canRecheck(row))
+        appendButton(item, 'Recheck saved bib', () => {
+          void processCapture(operator, row, { recheck: true })
+        })
       if (row.state === 'Retry needed')
         appendButton(item, 'Retry capture', () => {
           void processCapture(operator, row, { force: true })

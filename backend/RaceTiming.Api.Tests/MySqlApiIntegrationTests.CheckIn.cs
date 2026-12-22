@@ -23,7 +23,7 @@ public sealed partial class MySqlApiIntegrationTests
         var outsider = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(director, OrganizerRole.RaceDirector);
         await data.CreateOrganizerAsync(outsider);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         var otherEventId = await data.CreateEventAsync(organizerId);
         using var first = await CheckInClient(director);
         using var second = await CheckInClient(administrator);

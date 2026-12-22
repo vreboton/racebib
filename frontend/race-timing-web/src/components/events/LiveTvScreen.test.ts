@@ -27,8 +27,8 @@ function fixture(): Snapshot {
 let current: Snapshot
 const get = vi.mocked(readScreen)
 const mounted: VueWrapper[] = []
-function open() {
-  const wrapper = mount(LiveTvScreen, { props: { eventId: 'event', publicView: true } })
+function open(publicView = true) {
+  const wrapper = mount(LiveTvScreen, { props: { eventId: 'event', publicView } })
   mounted.push(wrapper)
   return wrapper
 }
@@ -97,9 +97,74 @@ it('preserves a stale screen, suppresses reconnect highlights, and blanks a revo
   expect(screen.text()).not.toContain('Finish spotlight')
   get.mockRejectedValueOnce({ response: { status: 404 } })
   await advance(15)
-  expect(screen.text()).toContain('Display unavailable')
+  expect(screen.text()).toContain('Live display unavailable')
   expect(screen.text()).not.toContain('Trail')
 })
+it.each([true, false])('stops a rejected display permanently (public=%s)', async publicView => {
+  if (!publicView) sessionStorage.setItem('tv-view:event', 'test-grant')
+  const screen = open(publicView)
+  await advance(0)
+  expect(screen.text()).toContain('Trail')
+  get.mockRejectedValueOnce({ response: { status: publicView ? 404 : 401, data: publicView ? {} : { code: 'event_not_live' } } })
+  await advance(15)
+  window.dispatchEvent(new Event('online'))
+  await advance(90)
+  expect(get).toHaveBeenCalledTimes(2)
+  if (publicView) expect(screen.text()).not.toContain('This event is not live')
+  else expect(screen.text()).toContain('This event is not live. Live race updates are currently unavailable.')
+  expect(screen.find('time').exists()).toBe(false)
+  expect(screen.text()).not.toContain('Reconnecting')
+  expect(screen.text()).toContain('Live display unavailable')
+  expect(screen.text()).not.toContain('Trail')
+  expect(sessionStorage.getItem('tv-view:event')).toBeNull()
+})
+
+it.each([true, false])('shows every simultaneous finish with a safe name in four columns (public=%s)', async publicView => {
+  current.settings.enabled = ['finishers']
+  current.races[0]!.latest.push({ ...finish, key: 'b', bib: '0071', name: ' ', official: true })
+  const screen = open(publicView)
+  await advance(0)
+  expect(screen.findAll('.legend span').map(cell => cell.text())).toEqual(
+    ['Bib Number', 'Runner Name', 'Race Category', 'Elapsed Time'])
+  expect(screen.findAll('.finisher-name').map(cell => cell.text()).sort()).toEqual([finish.name, 'Bib 0071'])
+  expect(screen.findAll('.finish-result small').map(cell => cell.text()).sort()).toEqual(['Official', 'Provisional'])
+  expect(screen.findAll('.race-category').every(cell => cell.text() === 'Trail · Open')).toBe(true)
+})
+
+it('keeps an ambiguous organizer 404 generic and stops polling', async () => {
+  const screen = open(false)
+  await advance(0)
+  get.mockRejectedValueOnce({ response: { status: 404 } })
+  await advance(60)
+  expect(screen.text()).toContain('Live display unavailable')
+  expect(screen.text()).not.toContain('This event is not live')
+  expect(screen.text()).not.toContain('Trail')
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('keeps all 120 characters in both finisher views', async () => {
+  current.settings.enabled = ['finishers']
+  const name = 'W'.repeat(120)
+  current.races[0]!.latest[0]!.name = name
+  const screen = open()
+  await advance(0)
+  expect(screen.get('.finisher-name').text()).toBe(name)
+  current.races[0]!.latest.unshift({ ...finish, key: 'long', name })
+  await advance(16)
+  expect(screen.get('.highlight h3').text()).toBe(name)
+})
+
+it('uses the bib in a restricted spotlight and retains elapsed time and status', async () => {
+  const screen = open()
+  await advance(0)
+  current.races[0]!.latest.unshift({ ...finish, key: 'fallback', name: '', official: true })
+  await advance(16)
+  expect(screen.get('.highlight h3').text()).toBe('Bib 0042')
+  expect(screen.get('.highlight small').text()).toContain('Trail · Open')
+  expect(screen.get('.finish-time').text()).toContain('01:02:03')
+  expect(screen.get('.finish-time').text()).toContain('Official')
+})
+
 it('aborts on teardown and does not overlap requests', async () => {
   get.mockImplementationOnce(() => new Promise(() => {}))
   const screen = open()

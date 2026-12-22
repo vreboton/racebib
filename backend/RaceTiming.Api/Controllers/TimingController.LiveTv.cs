@@ -25,8 +25,9 @@ public sealed partial class TimingController
 
     [HttpGet("live-tv")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public Task<IActionResult> TvConfiguration(Guid eventId, CancellationToken ct) => ReadRaceControl(eventId, ct, async () =>
+    public Task<IActionResult> TvConfiguration(Guid eventId, CancellationToken ct) => ReadRaceControl(eventId, ct, async item =>
     {
+        if (item.Status != EventStatus.Live) return NotFound();
         var profile = await db.Set<LiveTvProfile>().AsNoTracking().SingleOrDefaultAsync(x => x.EventId == eventId, ct);
         var races = await db.Races.Where(x => x.EventId == eventId && x.Status == RecordStatus.Active)
             .OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync(ct);
@@ -43,6 +44,7 @@ public sealed partial class TimingController
     [HttpPut("live-tv")]
     public Task<IActionResult> UpdateTv(Guid eventId, TvUpdate input, CancellationToken ct) => Write(eventId, ct, async item =>
     {
+        if (item.Status != EventStatus.Live) return NotFound();
         var s = input.Settings;
         if (s is null || s.Order is not { Length: 5 } || !TvModes.ToHashSet().SetEquals(s.Order) ||
             s.Enabled is not { Length: >= 1 and <= 5 } || s.Enabled.Except(TvModes).Any() ||
@@ -74,6 +76,7 @@ public sealed partial class TimingController
     private Task<IActionResult> SaveTvMessage(Guid eventId, Guid? id, TvMessage input, CancellationToken ct) =>
         Write(eventId, ct, async item =>
         {
+            if (item.Status != EventStatus.Live) return NotFound();
             if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 90 ||
                 string.IsNullOrWhiteSpace(input.Message) || input.Message.Length > 360 ||
                 input.Priority is not ("Normal" or "Important" or "Emergency") ||
@@ -115,6 +118,7 @@ public sealed partial class TimingController
     public Task<IActionResult> RetireTvMessage(Guid eventId, Guid id, long revision, CancellationToken ct) =>
         Write(eventId, ct, async item =>
         {
+            if (item.Status != EventStatus.Live) return NotFound();
             var message = await Messages(eventId).SingleOrDefaultAsync(x => x.Id == id, ct);
             if (message is null) return NotFound();
             if (message.Revision != revision) return Conflict("This announcement changed. Reload first.");

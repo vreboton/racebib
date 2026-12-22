@@ -7,12 +7,13 @@
           <small>{{ data?.organizer || 'RaceBib' }}</small>
           <h1>{{ data?.name || 'Live TV' }}</h1>
         </div>
-        <div class="status" :class="{ stale }"><i></i>{{ stale ? (data ? 'Stale data' : 'Offline') : 'Connected' }}</div>
-        <time>{{ clock(now) }}</time>
+        <div class="status" :class="{ stale }"><i></i>{{ denied ? 'Unavailable' : stale ? (data ? 'Stale data' : 'Offline') : 'Connected' }}</div>
+        <time v-if="!denied">{{ clock(now) }}</time>
       </header>
       <div v-if="!data" class="empty">
-        <h2>{{ denied ? 'Display unavailable' : 'Waiting for race data' }}</h2>
-        <p>{{ denied ? 'Check access with the event organizer.' : 'Connecting to RaceBib…' }}</p>
+        <h2>{{ denied ? 'Live display unavailable' : 'Waiting for race data' }}</h2>
+        <p v-if="notLive">This event is not live. Live race updates are currently unavailable.</p>
+        <p v-else>{{ denied ? 'Check access with the organizer and reopen the display.' : 'Connecting to RaceBib…' }}</p>
       </div>
       <template v-else>
         <div class="heading">
@@ -26,10 +27,12 @@
             <p :class="{ compact: notice.message.length > 140 }">{{ notice.message }}</p>
           </section>
           <section v-else-if="spotlight" :key="spotlight.finish.key" class="hero highlight">
-            <small>{{ spotlight.race }} · Bib {{ spotlight.finish.bib }}</small>
-            <h3>{{ spotlight.finish.name || 'Finisher' }}</h3>
-            <strong>{{ elapsed(spotlight.finish.elapsed) }}</strong>
-            <p>{{ result(spotlight.finish) }} · {{ clock(spotlight.finish.finish) }}</p>
+            <small v-fit>{{ spotlight.race }} · {{ spotlight.finish.category || 'Open' }} · Bib {{ spotlight.finish.bib }}</small>
+            <h3 v-fit dir="auto">{{ runnerName(spotlight.finish) }}</h3>
+            <div class="finish-time">
+              <strong>{{ elapsed(spotlight.finish.elapsed) }}</strong>
+              <span>{{ result(spotlight.finish) }} · {{ clock(spotlight.finish.finish) }}</span>
+            </div>
           </section>
           <section v-else-if="mode === 'overview'" key="overview" class="overview">
             <div class="stats">
@@ -50,18 +53,28 @@
             </div>
             <div v-else class="empty">No active races</div>
           </section>
-          <section v-else-if="mode === 'finishers' || mode === 'leaderboard'" :key="mode" class="results">
+          <section v-else-if="mode === 'finishers'" key="finishers" class="results finishers">
             <div class="line legend">
-              <span>Bib</span><span>Runner</span><span>{{ mode === 'finishers' ? 'Race' : 'Order' }} / division</span>
-              <span>{{ mode === 'finishers' ? 'Finish' : 'Category' }}</span><span>Elapsed</span><span>Status</span>
+              <span>Bib Number</span><span>Runner Name</span><span>Race Category</span><span>Elapsed Time</span>
             </div>
             <div class="line competitor" v-for="{ race, finish: f } in competitors" :key="f.key">
+              <strong v-fit>{{ f.bib }}</strong>
+              <b v-fit class="finisher-name" dir="auto">{{ runnerName(f) }}</b>
+              <div class="race-category" v-fit>{{ race }} · {{ f.category || 'Open' }}</div>
+              <div class="finish-result"><strong>{{ elapsed(f.elapsed) }}</strong><small>{{ result(f) }}</small></div>
+            </div>
+            <div v-if="!competitors.length" class="empty">Waiting for accepted finishes</div>
+          </section>
+          <section v-else-if="mode === 'leaderboard'" key="leaderboard" class="results">
+            <div class="line legend">
+              <span>Bib</span><span>Runner</span><span>Order / division</span>
+              <span>Category</span><span>Elapsed</span><span>Status</span>
+            </div>
+            <div class="line competitor" v-for="{ finish: f } in competitors" :key="f.key">
               <strong>{{ f.bib }}</strong>
-              <div class="identity"><b>{{ f.name || 'Runner' }}</b>
-                <small v-if="mode === 'finishers' && f.category">{{ f.category }}</small>
-              </div>
-              <span>{{ mode === 'finishers' ? race : '#' + (competitors.findIndex(row => row.finish.elapsed === f.elapsed) + 1) }}{{ f.division ? ' · ' + f.division : '' }}</span>
-              <span>{{ mode === 'finishers' ? clock(f.finish) : f.category || 'Open' }}</span>
+              <div class="identity"><b>{{ runnerName(f) }}</b></div>
+              <span>{{ '#' + (competitors.findIndex(row => row.finish.elapsed === f.elapsed) + 1) }}{{ f.division ? ' · ' + f.division : '' }}</span>
+              <span>{{ f.category || 'Open' }}</span>
               <strong>{{ elapsed(f.elapsed) }}</strong><span>{{ result(f) }}</span>
             </div>
             <div v-if="!competitors.length" class="empty">Waiting for accepted finishes</div>
@@ -86,7 +99,7 @@
           <section v-else :key="mode" class="empty">{{ mode === 'checkpoints' ? 'Waiting for armed checkpoints' : 'No active announcements' }}</section>
         </Transition>
       </template>
-      <footer>
+      <footer v-if="!denied">
         <b>RaceBib</b><span>{{ stale && data ? 'Connection interrupted · Showing last snapshot' : paused ? 'Rotation paused' : 'Venue display' }}</span>
         <span>{{ data ? 'Updated ' + clock(data.generated) + ' · ' + data.zone : 'Reconnecting' }}</span>
         <div class="progress" :style="{ transform: 'scaleX(' + progress + ')' }"></div>
@@ -108,15 +121,50 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, type ObjectDirective } from 'vue'
 import { useLiveTv } from '../../composables/useLiveTv'
 import { elapsed, labels, modes, totals, type Finish, type Mode } from '../../services/liveTv'
 import { formatCutoff } from '../../services/cutoff'
 
 const props = defineProps<{ eventId: string; publicView: boolean; preview?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const { snapshot: data, mode, visits, paused, stale, denied, active, emergency, spotlight, important,
+const { snapshot: data, mode, visits, paused, stale, denied, notLive, active, emergency, spotlight, important,
   recent, now, change, step, toggle, progress } = useLiveTv(props.eventId, props.publicView)
+function runnerName(finish: Finish) { return finish.name?.trim() || 'Bib ' + finish.bib }
+
+// Fit the rendered glyphs rather than estimating width by character count.
+const observers = new WeakMap<HTMLElement, ResizeObserver>()
+function fitText(el: HTMLElement) {
+  if (!el.clientWidth || !el.clientHeight) return
+  el.style.removeProperty('font-size')
+  const fits = () => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth
+  if (fits()) return
+  let high = parseFloat(getComputedStyle(el).fontSize)
+  // Keep names readable across the fixed 16:9 canvas. CSS wraps even unbroken names.
+  const minimum = el.matches('.highlight h3') ? Math.max(32, high * 0.44)
+    : el.matches('.finisher-name') ? Math.max(16, high * 0.56) : 12
+  let low = Math.min(high, minimum)
+  while (high - low > 0.25) {
+    const mid = (high + low) / 2
+    el.style.fontSize = mid + 'px'
+    if (fits()) low = mid
+    else high = mid
+  }
+  el.style.fontSize = low + 'px'
+}
+const vFit: ObjectDirective<HTMLElement> = {
+  mounted(el) {
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => fitText(el))
+    observers.set(el, observer)
+    observer.observe(el)
+    fitText(el)
+  },
+  updated(el, _binding, vnode, previous) {
+    if (vnode.children !== previous?.children) fitText(el)
+  },
+  unmounted(el) { observers.get(el)?.disconnect() },
+}
 const root = ref<HTMLElement>()
 const controls = ref(false)
 let hide: ReturnType<typeof setTimeout>

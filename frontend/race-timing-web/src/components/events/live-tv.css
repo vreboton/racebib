@@ -66,8 +66,26 @@ header time { font-size:2.2cqw; font-weight:600 }
 .hero.important { border-color:var(--warm) }
 .hero.emergency { background:#981f32; color:white; border-color:#ffbfbb }
 .hero.emergency small { color:white }
-.highlight strong { font-size:6cqw; color:var(--accent) }
-.highlight h3 { white-space:nowrap }
+.finishers .line { grid-template-columns: 14fr 44fr 24fr 18fr }
+.finishers .line>:last-child { text-align:right }
+.finishers .competitor { min-height:0 }
+.finishers .competitor>:not(.finish-result),.highlight h3,.highlight small {
+  display:flex; align-items:center; height:100%; white-space:normal; overflow-wrap:anywhere;
+  text-overflow:clip; line-height:1.12; letter-spacing:normal;
+}
+.finishers .competitor>strong,.highlight h3 { color:var(--accent) }
+.finishers .competitor>.finisher-name {
+  font-size:2.15cqw; overflow-wrap:anywhere; white-space:normal;
+  letter-spacing:-.03em; line-height:1.02;
+}
+.finishers .race-category { color:var(--muted); font-size:1.6cqw }
+.finish-result small { font-size:1.02cqw; letter-spacing:.05em }
+.highlight { display:grid; grid-template-rows:17% minmax(0,1fr) 23%; gap:0; min-height:0 }
+.highlight small { color:var(--muted); font-size:2cqw }
+.highlight h3 { padding:0; font-size:7cqw; font-weight:750; letter-spacing:-.02em }
+.finish-time { display:flex; align-items:center; gap:2cqw; font-size:1.7cqw }
+.finish-time strong { font-size:3cqw }
+.empty p { line-height:1.35; max-width:42ch; margin:1cqw auto }
 .empty { display:grid; place-content:center; text-align:center; color:var(--muted); font-size:2.5cqw; grid-row:3 }
 .results .empty { grid-row:2/-1 }
 footer { position:relative; justify-content:space-between; font-size:1.35cqw; color:var(--muted) }

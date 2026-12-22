@@ -22,7 +22,7 @@ async function mountImport(races = [activeRace, inactiveRace], items: unknown[] 
   const fileInput = { name: 'FixtureFileInput', emits: ['update:modelValue'], template: '<div />' }
   const select = { name: 'FixtureSelect', props: ['label', 'items'], emits: ['update:modelValue'], template: '<div />' }
   const wrapper = shallowMount(RegistrationPanel, {
-    props: { eventId: 'event-1', organizerId: 'org-1' },
+    props: { eventId: 'event-1', organizerId: 'org-1', registrationOpen: true },
     global: { stubs: {
       ...Object.fromEntries(['v-card', 'v-card-title', 'v-card-text', 'v-form', 'v-alert', 'v-list',
         'v-card-actions', 'v-dialog', 'v-table', 'v-text-field', 'v-pagination', 'v-autocomplete', 'v-checkbox', 'v-spacer']
@@ -50,6 +50,15 @@ async function mountImport(races = [activeRace, inactiveRace], items: unknown[] 
   }
   return { wrapper, button, upload, defaultRace, selectDefault }
 }
+
+it('hides intake while retaining check-in when registration closes', async () => {
+  const { wrapper, button } = await mountImport()
+  await wrapper.setProps({ registrationOpen: false })
+  expect(button('Register runner')).toBeUndefined()
+  expect(button('Import CSV')).toBeUndefined()
+  expect(button('Check-in')).toBeDefined()
+  wrapper.unmount()
+})
 
 const canonical = 'First Name,Last Name,Name on Bib,Gender,Birthdate,Email,Mobile Number,Race,Category,Start Wave,Bib Number,Team,Emergency Contact'
 
@@ -217,7 +226,7 @@ it('explains the public registered-name fallback and switches the hint for a pse
     emits: ['update:modelValue'], template: '<div />' }
   const runnerSelect = { name: 'FixtureRunnerSelect', emits: ['update:modelValue'], template: '<div />' }
   const wrapper = shallowMount(RegistrationPanel, {
-    props: { eventId: 'event-1', organizerId: 'org-1' },
+    props: { eventId: 'event-1', organizerId: 'org-1', registrationOpen: true },
     global: { stubs: {
       ...Object.fromEntries(['v-card', 'v-card-title', 'v-card-text', 'v-form', 'v-alert', 'v-list', 'v-select',
         'v-card-actions', 'v-dialog', 'v-table', 'v-pagination', 'v-checkbox', 'v-spacer', 'v-list-item',

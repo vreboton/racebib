@@ -2,6 +2,21 @@
 
 Working copy on `feature/live-tv`, based on `f6ad6554436ebcc20635e80f3853dc5a829c1bf2`. The baseline SHA does not identify the uncommitted candidate. No merge, commit, push, migration of an existing database, or deployment has been authorized. The eventual target is only `racebib-external-test`. Milestone 9.6 remains on HOLD.
 
+## Snapshot authorization and lifecycle changes
+
+The authenticated, viewing-grant and public routes check access before using the shared timing cache. A generated or cached payload is only a candidate. The generation transaction and cache gate are released before publication. A waiter discards its old read view and starts authorization again.
+
+Publication uses a fresh MySQL repeatable-read transaction. Its first statement takes a current `FOR SHARE` lock on the same Events primary key that lifecycle and configuration writes lock `FOR UPDATE`. The first consistent read after that lock is the authorization linearization point for a successful response. The lock serializes the event and profile checks with lifecycle writes. Organizer activation, membership, user state and session revocation are read from that new view as applicable. A grant must also remain present, unexpired and bound to the same event version. A changed configuration causes a fresh read. Public opt-out or event closure rejects the candidate before serialization.
+
+The shared lock covers only the short publication check. It is released before sending bytes. A transition that commits first denies the stale candidate. A response authorized first can still arrive after the transition. Already transmitted information cannot be recalled. Offline displays discover revocation on reconnect. Unknown denials use a generic unavailable screen, and only private responses with an explicit event-status code identify a non-Live event.
+
+The MySQL integration test `LiveTvRechecksAccessAtPublication` uses activity barriers for cold generation, warm publication and waiting readers. To measure interference inside the disposable MySQL test fixture, set `RACEBIB_TV_PROBE=1` and run `TimingPreservesRepeatedVisitsAndRebuildsAcceptedSlotsUnderConcurrentSubmissions` with detailed console logging. This short synthetic probe measures persisted observation submissions, including repeated visits, and does not qualify race capacity.
+
+### Deferred acceptance and technical debt
+
+- F-04 remains separate work to configure standalone frontend linting. Use existing type checks and production builds in the meantime.
+- Confirm name readability at physical TV viewing distance and complete the 48-hour endurance test separately.
+
 ## Venue operation
 
 An active Event Administrator or Race Director opens the event's **Live TV** tab. Save the configuration, preview the saved rotation and open the organizer display in a dedicated tab. Use F for full screen, Space for pause or resume and arrow keys for manual navigation. The five modes default to enabled, all active races, 20-second rotation, 15-second polling, dark theme, automatic rotation, highlights and priority notices. Editable intervals are 5–300 and 15–300 seconds respectively. Changing order or race selection takes effect on the next successful refresh.

@@ -9,6 +9,7 @@ export function useLiveTv(eventId: string, publicView: boolean) {
   const received = ref(0)
   const failed = ref(false)
   const denied = ref(false)
+  const notLive = ref(false)
   const elapsedMs = ref(0)
   const manual = ref<boolean>()
   const settings = computed(() => snapshot.value?.settings)
@@ -121,7 +122,15 @@ export function useLiveTv(eventId: string, publicView: boolean) {
       if (stopped) return
       failed.value = true
       failures++
-      if ([401, 403, 404, 422].includes((err as { response?: {status: number} }).response?.status ?? 0)) {
+      const response = (err as { response?: { status: number; data?: { code?: string } } }).response
+      const status = response?.status ?? 0
+      if ([401, 403, 404, 422].includes(status)) {
+        if (status !== 422) {
+          stopped = true
+          clearInterval(tickTimer)
+          if (!publicView) sessionStorage.removeItem('tv-view:' + eventId)
+        }
+        notLive.value = !publicView && response?.data?.code === 'event_not_live'
         denied.value = true
         snapshot.value = undefined
       }
@@ -156,6 +165,6 @@ export function useLiveTv(eventId: string, publicView: boolean) {
     window.removeEventListener('online', reconnect)
     document.removeEventListener('visibilitychange', reconnect)
   })
-  return { snapshot, mode, visits, paused, stale, denied, active, emergency, spotlight, important, recent, now,
+  return { snapshot, mode, visits, paused, stale, denied, notLive, active, emergency, spotlight, important, recent, now,
     change, step, toggle: () => { manual.value = !paused.value }, progress: computed(() => elapsedMs.value / interval.value) }
 }

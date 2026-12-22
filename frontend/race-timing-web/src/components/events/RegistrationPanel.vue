@@ -12,8 +12,9 @@
       <v-alert v-if="error" type="error" class="mb-4">{{ error }}</v-alert>
       <v-alert v-if="notice" type="success" class="mb-4">{{ notice }}</v-alert>
       <div class="d-flex flex-wrap ga-2 mb-4">
-        <v-btn :disabled="busy" @click="openRegistration()">Register runner</v-btn>
-        <v-btn :disabled="busy" @click="openImport">Import CSV</v-btn>
+        <v-btn v-if="registrationOpen" :disabled="busy" @click="openRegistration()">Register runner</v-btn>
+        <v-btn v-if="registrationOpen" :disabled="busy" @click="openImport">Import CSV</v-btn>
+        <span v-else>New registrations are closed.</span>
         <v-btn :disabled="busy" @click="showBulkBibs = true">Bulk assign bibs</v-btn>
         <v-btn variant="text" :to="{ name: 'public-participants', params: { id: eventId } }">Public participants</v-btn>
       </div>
@@ -199,7 +200,7 @@ interface Preview {
   error: string | null
   errorCsv: string
 }
-const props = withDefaults(defineProps<{ eventId: string; organizerId: string; zone?: string }>(), { zone: 'UTC' })
+const props = withDefaults(defineProps<{ eventId: string; organizerId: string; registrationOpen: boolean; zone?: string }>(), { zone: 'UTC' })
 const showBulkBibs = ref(false)
 const workspace = ref('manage')
 const registrationUrl = '/events/' + props.eventId + '/registrations'
@@ -228,7 +229,7 @@ const editing = ref<Row | null>(null)
 const editableStatuses = computed(() => {
   const current = editing.value?.status
   const allowed = current === undefined ? [0, 1, 2] : ({
-    0: [0, 1, 3], 1: [0, 1, 3], 2: [1, 2, 3], 3: [0, 3],
+    0: [0, 1, 3], 1: [0, 1, 3], 2: [1, 2, 3], 3: props.registrationOpen ? [0, 3] : [3],
   } as Record<number, number[]>)[current] ?? [current]
   return statuses.filter(status => allowed.includes(status.value))
 })

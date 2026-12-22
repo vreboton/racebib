@@ -21,7 +21,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -133,7 +133,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId, ensureRegistrationCategory: true);
@@ -191,8 +191,8 @@ public sealed partial class MySqlApiIntegrationTests
                 Role = OrganizerRole.EventAdministrator });
             await db.SaveChangesAsync();
         }
-        var eventId = await data.CreateEventAsync(organizerId);
-        var secondEventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
+        var secondEventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         using var administratorClient = Factory.CreateClient();
         using var publicClient = Factory.CreateClient();
@@ -226,6 +226,9 @@ public sealed partial class MySqlApiIntegrationTests
             input with { raceId = secondRaceId, bibDisplayName = "  " }));
 
         var publicPath = $"/api/v1/public/events/{eventId}/participants";
+        using (var draftScope = Services.CreateScope())
+            await draftScope.ServiceProvider.GetRequiredService<RaceTimingDbContext>().Events
+                .Where(e => e.Id == eventId).ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, EventStatus.Draft));
         using var draft = await publicClient.GetAsync(publicPath);
         Assert.Equal(HttpStatusCode.NotFound, draft.StatusCode);
         using (var scope = Services.CreateScope())
@@ -323,6 +326,11 @@ public sealed partial class MySqlApiIntegrationTests
         Assert.Equal(3, withdrawnResult.GetProperty("status").GetInt32());
         Assert.Equal(4, withdrawnResult.GetProperty("version").GetInt64());
         var current = changed with { version = 4, bibNumber = "0008", status = "Pending" };
+        using var closedReopen = await administratorClient.PutAsJsonAsync($"{path}/{id}", current);
+        Assert.Equal(HttpStatusCode.Conflict, closedReopen.StatusCode);
+        using (var openScope = Services.CreateScope())
+            await openScope.ServiceProvider.GetRequiredService<RaceTimingDbContext>().Events
+                .Where(e => e.Id == eventId).ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, EventStatus.RegistrationOpen));
         using var reopened = await administratorClient.PutAsJsonAsync($"{path}/{id}", current);
         Assert.Equal(HttpStatusCode.OK, reopened.StatusCode);
         Assert.Equal(5, (await reopened.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt64());
@@ -359,7 +367,7 @@ public sealed partial class MySqlApiIntegrationTests
         var outsider = await data.CreateAccountAsync();
         await data.CreateOrganizerAsync(outsider);
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         using var deniedClient = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
@@ -383,6 +391,22 @@ public sealed partial class MySqlApiIntegrationTests
         Assert.True(fixture.GetProperty("valid").GetBoolean());
         var token = fixture.GetProperty("token").GetString();
 
+        // A valid preview cannot authorize a write once registration closes.
+        using (var lifecycle = Services.CreateScope())
+        {
+            var events = lifecycle.ServiceProvider.GetRequiredService<RaceTimingDbContext>().Events.Where(e => e.Id == eventId);
+            foreach (var status in Enum.GetValues<EventStatus>().Where(s => s != EventStatus.RegistrationOpen))
+            {
+                await events.ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, status));
+                using var closedCreate = await client.PostAsJsonAsync(path, new { raceId, runnerId = Guid.NewGuid() });
+                Assert.Equal(HttpStatusCode.Conflict, closedCreate.StatusCode);
+                using var previewForm = ImportForm(raceId, file, mixed);
+                Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path + "/import/preview", previewForm)).StatusCode);
+                using var closedForm = ImportForm(raceId, file, mixed, token);
+                Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path + "/import/confirm", closedForm)).StatusCode);
+            }
+            await events.ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, EventStatus.RegistrationOpen));
+        }
         using var staleForm = ImportForm(raceId, file.Replace("Benny", "Ben"), mixed, token);
         using var stale = await client.PostAsync(path + "/import/confirm", staleForm);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
@@ -456,7 +480,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -519,7 +543,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -584,7 +608,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -653,7 +677,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -701,7 +725,7 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -754,8 +778,8 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
-        var otherEventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
+        var otherEventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var raceId = await SeedRegistrationRace(client, eventId);
@@ -829,8 +853,8 @@ public sealed partial class MySqlApiIntegrationTests
         await using var data = new MySqlTestData(Services);
         var account = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(account, OrganizerRole.RaceDirector);
-        var firstEvent = await data.CreateEventAsync(organizerId);
-        var secondEvent = await data.CreateEventAsync(organizerId);
+        var firstEvent = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
+        var secondEvent = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, account));
         var firstRace = await SeedRegistrationRace(client, firstEvent);

@@ -5,17 +5,19 @@ import { eventsApi, type EventDetails } from '../services/events'
 import EventDetailsPage from './EventDetailsPage.vue'
 
 const canManageOrganizer = vi.hoisted(() => vi.fn())
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canManageOrganizer }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canManageOrganizer,
+  user: { organizerMemberships: [{ organizerId: 'org-1', role: 'RaceDirector' }] },
+}) }))
 vi.mock('../services/events', async importOriginal => ({
   ...await importOriginal<typeof import('../services/events')>(),
   eventsApi: { get: vi.fn() },
 }))
 
-async function mountDetails(path: string, canManage: boolean, zone = 'UTC') {
+async function mountDetails(path: string, canManage: boolean, zone = 'UTC', status: EventDetails['status'] = 'Draft') {
   canManageOrganizer.mockReturnValue(canManage)
   vi.mocked(eventsApi.get).mockResolvedValue({
     id: 'event-1', organizerId: 'org-1', organizerName: 'Trail Club', name: 'Summit Weekend',
-    slug: 'summit-weekend', status: 'Draft', timeZoneId: zone,
+    slug: 'summit-weekend', status, timeZoneId: zone,
     startDate: '2026-11-27T04:00:00', endDate: '2026-11-27T09:00:00Z',
   } as EventDetails)
   const router = createRouter({
@@ -34,6 +36,15 @@ async function mountDetails(path: string, canManage: boolean, zone = 'UTC') {
   await flushPromises()
   return { wrapper, router }
 }
+
+it.each(['Draft', 'Published', 'RegistrationOpen', 'RegistrationClosed', 'Ready', 'Live', 'Completed', 'Cancelled'] as const)(
+  'gates the Live TV menu and direct tab for %s', async status => {
+    const { wrapper } = await mountDetails('/events/event-1?tab=live-tv', true, 'UTC', status)
+    expect(wrapper.find('#live-tv-tab').exists()).toBe(status === 'Live')
+    expect(wrapper.find('#live-tv').exists()).toBe(status === 'Live')
+    wrapper.unmount()
+  },
+)
 
 it('opens a configuration deep link and keeps the event context when switching tabs', async () => {
   const { wrapper, router } = await mountDetails('/events/event-1?tab=configuration', true)

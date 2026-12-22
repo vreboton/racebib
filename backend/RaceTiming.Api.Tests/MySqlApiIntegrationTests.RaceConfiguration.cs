@@ -957,7 +957,7 @@ public sealed partial class MySqlApiIntegrationTests
 
     private async Task CheckConcurrentRegistrationAndDraftEdit(MySqlTestData data, HttpClient client, Guid organizerId)
     {
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
         var eventStart = await db.Events.Where(x => x.Id == eventId).Select(x => x.StartDate).SingleAsync();
@@ -981,6 +981,9 @@ public sealed partial class MySqlApiIntegrationTests
         var anotherRunner = await CreatedId(await client.PostAsJsonAsync(profiles, new { firstName = "Second", lastName = "Runner" }));
         var registrationId = await CreatedId(await client.PostAsJsonAsync(path + "/registrations", new { raceId = first, runnerId }));
 
+        // Only synthetic fixtures switch back to Draft to exercise historical route edits.
+        Task SetFixtureStatus(EventStatus status) => db.Events.Where(e => e.Id == eventId)
+            .ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, status));
         async Task<string> ReadConfirmation() =>
             (await client.GetFromJsonAsync<JsonElement>(path + "/configuration")).GetProperty("courses")
             .EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == courseId)
@@ -988,6 +991,7 @@ public sealed partial class MySqlApiIntegrationTests
         Task<HttpResponseMessage> Edit(string confirmation) => client.PutAsJsonAsync(
             $"{coursePath}?registrationConfirmation={confirmation}", new { name = "Trail", distanceKm = 12 });
 
+        await SetFixtureStatus(EventStatus.Draft);
         var beforeMove = await ReadConfirmation();
         using var moved = await client.PutAsJsonAsync($"{path}/registrations/{registrationId}", new { raceId = second, runnerId, version = 1 });
         Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
@@ -996,17 +1000,18 @@ public sealed partial class MySqlApiIntegrationTests
         using var stale = await Edit(beforeMove);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
 
+        await SetFixtureStatus(EventStatus.RegistrationOpen);
         var editWhileRegistering = Edit(afterMove);
         var registerWhileEditing = client.PostAsJsonAsync(path + "/registrations", new { raceId = first, runnerId = anotherRunner });
         using var editResult = await editWhileRegistering;
         var secondRegistrationId = await CreatedId(await registerWhileEditing);
-        if (editResult.StatusCode == HttpStatusCode.Conflict)
-        {
-            Assert.Equal(1, await db.Courses.CountAsync(x => x.EventId == eventId));
-            using var retried = await Edit(await ReadConfirmation());
-            Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
-        }
-        else Assert.Equal(HttpStatusCode.OK, editResult.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, editResult.StatusCode);
+        Assert.Equal(1, await db.Courses.CountAsync(x => x.EventId == eventId));
+        await SetFixtureStatus(EventStatus.Draft);
+        using var changed = await Edit(afterMove);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        using var retried = await Edit(await ReadConfirmation());
+        Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
 
         Assert.Equal(2, await db.Courses.CountAsync(x => x.EventId == eventId));
         var assignedRevision = await db.Courses.Where(x => x.EventId == eventId && x.Version == 2).Select(x => x.Id).SingleAsync();
@@ -1017,7 +1022,7 @@ public sealed partial class MySqlApiIntegrationTests
 
     private async Task CheckConcurrentCsvConfirmationAndDraftEdit(MySqlTestData data, HttpClient client, Guid organizerId)
     {
-        var eventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
         var eventStart = await db.Events.Where(x => x.Id == eventId).Select(x => x.StartDate).SingleAsync();
@@ -1044,6 +1049,9 @@ public sealed partial class MySqlApiIntegrationTests
         var existingId = await CreatedId(await client.PostAsJsonAsync(registrations,
             new { raceId = first, runnerId, categoryId = firstGroup, bibNumber = "100" }));
 
+        // Only synthetic fixtures switch back to Draft to exercise historical route edits.
+        Task SetFixtureStatus(EventStatus status) => db.Events.Where(e => e.Id == eventId)
+            .ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, status));
         async Task<string> ReadConfirmation() =>
             (await client.GetFromJsonAsync<JsonElement>(path + "/configuration")).GetProperty("courses")
             .EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == courseId)
@@ -1066,7 +1074,9 @@ public sealed partial class MySqlApiIntegrationTests
             return form;
         }
 
+        await SetFixtureStatus(EventStatus.Draft);
         var staleConfirmation = await ReadConfirmation();
+        await SetFixtureStatus(EventStatus.RegistrationOpen);
         using var previewForm = CsvForm();
         using var preview = await client.PostAsync(registrations + "/import/preview", previewForm);
         var previewResult = await preview.Content.ReadFromJsonAsync<JsonElement>();
@@ -1117,13 +1127,16 @@ public sealed partial class MySqlApiIntegrationTests
         Assert.Equal(2, (await imported.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("importedCount").GetInt32());
         using var stale = await editRoute;
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-        var conflict = await stale.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Contains("affected registrations require confirmation", conflict.GetProperty("title").GetString());
         Assert.Equal(1, await db.Courses.CountAsync(x => x.EventId == eventId));
         using var replayForm = CsvForm(previewResult.GetProperty("token").GetString());
         using var replay = await client.PostAsync(registrations + "/import/confirm", replayForm);
         Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
 
+        await SetFixtureStatus(EventStatus.Draft);
+        using var changed = await Edit(staleConfirmation);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        var conflict = await changed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("affected registrations require confirmation", conflict.GetProperty("title").GetString());
         var confirmed = await ReadConfirmation();
         Assert.NotEqual(staleConfirmation, confirmed);
         using var revised = await Edit(confirmed);

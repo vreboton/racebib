@@ -37,6 +37,7 @@ public sealed partial class RegistrationsController
         [FromForm] Guid defaultRaceId, [FromForm] string? assignment, [FromServices] IDataProtectionProvider protection, CancellationToken ct) =>
         WithEvent(eventId, false, ct, async item =>
         {
+            if (item.Status != EventStatus.RegistrationOpen) return RegistrationClosed();
             try
             {
                 var bytes = await ReadUpload(file, ct);
@@ -61,6 +62,7 @@ public sealed partial class RegistrationsController
         [FromForm] Guid defaultRaceId, [FromForm] string? assignment, [FromServices] IDataProtectionProvider protection,
         CancellationToken ct) => WithEvent(eventId, true, ct, async item =>
     {
+        if (item.Status != EventStatus.RegistrationOpen) return RegistrationClosed();
         try
         {
             var ticket = JsonSerializer.Deserialize<ImportTicket>(Protector(protection).Unprotect(token));

@@ -114,6 +114,7 @@ public sealed partial class RegistrationsController(
 
     private async Task<IActionResult> Save(Event item, Guid? id, RegistrationInput input, CancellationToken ct)
     {
+        if (!id.HasValue && item.Status != EventStatus.RegistrationOpen) return RegistrationClosed();
         var entry = id.HasValue
             ? await db.Registrations.SingleOrDefaultAsync(x => x.EventId == item.Id && x.Id == id, ct)
             : null;
@@ -121,6 +122,8 @@ public sealed partial class RegistrationsController(
         if (entry is not null && entry.Version != input.Version) return StaleRegistration();
         var previousStatus = entry?.RegistrationStatus;
         var status = input.Status ?? previousStatus ?? RegistrationStatus.Pending;
+        if (previousStatus == RegistrationStatus.Cancelled && status == RegistrationStatus.Pending &&
+            item.Status != EventStatus.RegistrationOpen) return RegistrationClosed();
         if (!CanSetStatus(previousStatus, status))
             return BadRequest("That registration status transition is unavailable.");
         if (entry is not null && entry.RunnerId != input.RunnerId)
@@ -365,6 +368,9 @@ public sealed partial class RegistrationsController(
 
     private void Record(Registration entry, string action, Dictionary<string, object?>? metadata = null) =>
         audit.Record(User, action, "Registration", entry.Id.ToString(), entry.OrganizerId, metadata);
+
+    private ConflictObjectResult RegistrationClosed() =>
+        Conflict("Creating or reopening a registration requires the Registration Open event status.");
 
     private static bool AllowsRegistrationWrites(EventStatus status) =>
         status is not (EventStatus.Completed or EventStatus.Cancelled);

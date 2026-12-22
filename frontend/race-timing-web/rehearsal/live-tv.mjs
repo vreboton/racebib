@@ -64,6 +64,7 @@ for (const km of [30, 60]) {
   }
   races.push({ race, points, runners: [] })
 }
+for (const status of ['Published', 'RegistrationOpen']) await api(base + '/status', 'PATCH', { status })
 for (let index = 0; index < size; index++) {
   const row = races[Math.floor(index / (size / 2))]
   const bib = String(1001 + index)
@@ -88,7 +89,7 @@ const stationPath = station => timing + '/checkpoints/' + station.id
 for (const station of checkpoints) {
   station.generation = (await put(stationPath(station) + '/assignments/' + marshal.user.id, { active: true })).generation
 }
-for (const status of ['Published', 'RegistrationOpen', 'RegistrationClosed', 'Ready']) await api(base + '/status', 'PATCH', { status })
+for (const status of ['RegistrationClosed', 'Ready']) await api(base + '/status', 'PATCH', { status })
 for (const row of races) await post(timing + '/races/' + row.race.id + '/arm', {})
 await api(base + '/status', 'PATCH', { status: 'Live' })
 for (const row of races) await post(timing + '/races/' + row.race.id + '/gun-starts',

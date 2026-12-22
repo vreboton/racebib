@@ -142,6 +142,16 @@ public sealed class EventsController(
                 x.CutoffDurationSeconds <= 0 || !HasValidWaveSchedule(x, item.EndDate)))
                 return Conflict(new ProblemDetails { Status = 409, Title = "Configure an active Category with a usable Route and valid schedule before moving to Ready." });
         }
+        // The event write lock also serializes TV edits. Clear legacy opt-ins on entry too.
+        if (item.Status == EventStatus.Live || request.Status == EventStatus.Live)
+        {
+            var profile = await db.Set<LiveTvProfile>().SingleOrDefaultAsync(x => x.EventId == id, ct);
+            if (profile is { PublicEnabled: true })
+            {
+                profile.PublicEnabled = false;
+                profile.Revision++;
+            }
+        }
         item.Status = request.Status;
         item.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);

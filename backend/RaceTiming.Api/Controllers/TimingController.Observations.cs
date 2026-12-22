@@ -27,7 +27,17 @@ public sealed partial class TimingController
                     db.Set<TimingVisit>().Any(x => x.RaceId == roster.RaceId && x.CheckpointId == checkpointId)
                 select new { roster.RegistrationId, roster.RaceId, roster.BibNumber, registration.BibDisplayName, registration.Runner.FirstName, registration.Runner.LastName })
                 .SingleOrDefaultAsync(ct);
-            if (runner is null) return NotFound();
+            if (runner is null)
+            {
+                // Disclose only readiness at the authorized station, never another race's registrations.
+                if (!await db.Set<TimingVisit>().AnyAsync(v => v.EventId == eventId && v.CheckpointId == checkpointId, ct))
+                    return NotFound(new ProblemDetails
+                    {
+                        Status = 404, Title = "No armed timing visits at this checkpoint.",
+                        Extensions = { ["code"] = "checkpoint_not_armed" }
+                    });
+                return NotFound();
+            }
             if (await HasConflictingLiveBibOwner(eventId, runner.RegistrationId, runner.BibNumber, ct))
                 return BibIdentityConflict();
             var visits = await Visits(runner.RaceId, checkpointId).ToListAsync(ct);

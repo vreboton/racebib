@@ -74,8 +74,20 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(HttpStatusCode.NoContent, restoreBib.StatusCode);
             item.Status = EventStatus.Live;
             await db.SaveChangesAsync();
+            var gatePath = path + $"/checkpoints/{gate}";
+            var gateGeneration = await Grant(manager, gatePath, operatorAccount.Id);
+            var gateLookup = gatePath + "/registrations?bib=0042";
+            Assert.Equal(HttpStatusCode.Forbidden, (await second.GetAsync(gateLookup)).StatusCode);
+            using var unarmed = await station.GetAsync(gateLookup);
+            Assert.Equal(HttpStatusCode.NotFound, unarmed.StatusCode);
+            Assert.Equal("checkpoint_not_armed", (await unarmed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
             using var arm = await manager.PostAsJsonAsync(path + $"/races/{race.Id}/arm", new { });
             Assert.Equal(HttpStatusCode.Created, arm.StatusCode);
+            var shared = await station.GetFromJsonAsync<JsonElement>(gateLookup);
+            Assert.Equal(2, shared.GetProperty("occurrences").GetArrayLength());
+            using var unknown = await station.GetAsync(gatePath + "/registrations?bib=9999");
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+            Assert.DoesNotContain("checkpoint_not_armed", await unknown.Content.ReadAsStringAsync());
             var setup = await manager.GetFromJsonAsync<JsonElement>(path + "/setup");
             Assert.Equal(2, setup.GetProperty("locations").GetArrayLength());
             Assert.Equal(4, setup.GetProperty("mappings").GetArrayLength());
@@ -218,8 +230,7 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(8, permitAudits.Count);
             Assert.All(permitAudits, metadata => Assert.Contains(eventId.ToString(), metadata!));
 
-            var gatePath = path + $"/checkpoints/{gate}";
-            var gateGeneration = await Grant(manager, gatePath, operatorAccount.Id);
+
             var start = new TimingController.ObservationInput(Guid.NewGuid(), registration.Id, race.Id, "0042",
                 points[0].Id, now.AddMinutes(-18), device, gateGeneration, TimingSource.Manual);
             // Simulate receipt after the frozen window, while the event remains Live.
@@ -460,6 +471,48 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(1, legacyDecision.GetProperty("revision").GetInt32());
             Assert.Equal("SuspiciousClock", legacyDecision.GetProperty("reason").GetString());
 
+            // Optional synthetic load probe. Only runs inside this disposable MySQL fixture.
+            if (Environment.GetEnvironmentVariable("RACEBIB_TV_PROBE") == "1")
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                var count = 0;
+                async Task ReadScreens()
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        using var response = await manager.GetAsync(path + "/live-tv/snapshot");
+                        response.EnsureSuccessStatusCode();
+                        Interlocked.Increment(ref count);
+                    }
+                }
+                Task[] readers = [];
+                try
+                {
+                    foreach (var load in new[] { 0, 4 })
+                    {
+                        readers = Enumerable.Range(0, load).Select(_ => ReadScreens()).ToArray();
+                        var samples = new List<double>();
+                        var total = System.Diagnostics.Stopwatch.StartNew();
+                        for (var n = 0; n < 40; n++)
+                        {
+                            var watch = System.Diagnostics.Stopwatch.StartNew();
+                            var receipt = await Send(station, stationPath, Guid.NewGuid(),
+                                lateVisit with { ObservationId = Guid.NewGuid(), ObservedAtUtc = now.AddMilliseconds(n + load * 100) });
+                            Assert.Equal(HttpStatusCode.Created, receipt.Status);
+                            samples.Add(watch.Elapsed.TotalMilliseconds);
+                        }
+                        var rate = samples.Count / total.Elapsed.TotalSeconds;
+                        samples.Sort();
+                        Console.WriteLine($"TVPROBE readers={load} writes=40 snapshots={count} p50={samples[19]:F2}ms p95={samples[37]:F2}ms rate={rate:F2}/s");
+                    }
+                }
+                finally
+                {
+                    stop.Cancel();
+                    await Task.WhenAll(readers);
+                }
+            }
+
             using var revoke = await manager.PutAsJsonAsync(stationPath + $"/assignments/{operatorAccount.Id}", new { active = false });
             Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
             using var revokedPermit = await station.PostAsJsonAsync(permitPath, new { });
@@ -527,7 +580,7 @@ public sealed partial class MySqlApiIntegrationTests
         var original = BulkRunner(eventId, organizerId, raceId, "Original", 1, RegistrationStatus.Confirmed, "0043");
         var candidate = BulkRunner(eventId, organizerId, raceId, "Candidate", 2, RegistrationStatus.Confirmed);
         var unregistered = new Runner { OrganizerId = organizerId, FirstName = "Unregistered", LastName = "Candidate" };
-        item.Status = EventStatus.Live;
+        item.Status = EventStatus.RegistrationOpen;
         db.AddRange(original, candidate, unregistered);
         await db.SaveChangesAsync();
 
@@ -568,6 +621,7 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Empty(await db.Set<TimingObservation>().Where(x => x.EventId == eventId).ToListAsync());
             Assert.False((await PreviewRegistrationCsv(manager, path, raceId, csv)).GetProperty("valid").GetBoolean());
 
+            item.Status = EventStatus.Live;
             // Simulate an already-issued duplicate on the old code to exercise amendment independently.
             candidate.BibNumber = "0042";
             await db.SaveChangesAsync();
@@ -603,8 +657,8 @@ public sealed partial class MySqlApiIntegrationTests
         var director = await data.CreateAccountAsync();
         var operatorAccount = await data.CreateAccountAsync();
         var organizerId = await data.CreateOrganizerAsync(director, OrganizerRole.RaceDirector);
-        var eventId = await data.CreateEventAsync(organizerId);
-        var otherEventId = await data.CreateEventAsync(organizerId);
+        var eventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
+        var otherEventId = await data.CreateEventAsync(organizerId, EventStatus.RegistrationOpen);
         using var manager = await CheckInClient(director);
         using var station = await CheckInClient(operatorAccount);
         var raceId = await SeedRegistrationRace(manager, eventId);
@@ -759,6 +813,9 @@ public sealed partial class MySqlApiIntegrationTests
         var item = await db.Events.SingleAsync(x => x.Id == eventId);
         var race = await db.Races.Include(x => x.Course).ThenInclude(x => x.Checkpoints).SingleAsync(x => x.Id == raceId);
         var runner = BulkRunner(eventId, organizer, raceId, "Result", 1, RegistrationStatus.Confirmed, "0042");
+        runner.BibDisplayName = "  Summit Fox  ";
+        runner.Runner.PublicDisplayName = "Public alias";
+        runner.Runner.FirstName = "PrivateGivenName";
         db.Add(runner);
         var finishAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         item.StartDate = finishAt.UtcDateTime.AddDays(-2);
@@ -858,6 +915,8 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal("Finished", classified.GetProperty("classification").GetString());
             var display = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot");
             var tvRace = Assert.Single(display.GetProperty("races").EnumerateArray());
+            Assert.Equal("Summit Fox", tvRace.GetProperty("latest")[0].GetProperty("name").GetString());
+            Assert.DoesNotContain("PrivateGivenName", display.GetRawText());
             Assert.Equal(1, tvRace.GetProperty("official").GetInt32());
             Assert.True(Assert.Single(tvRace.GetProperty("latest").EnumerateArray()).GetProperty("official").GetBoolean());
             Assert.False(classified.GetProperty("needsReview").GetBoolean());
@@ -911,8 +970,33 @@ public sealed partial class MySqlApiIntegrationTests
                 var refreshedRace = Assert.Single(refreshed.GetProperty("races").EnumerateArray());
                 Assert.Equal(0, refreshedRace.GetProperty("official").GetInt32());
                 var update = Assert.Single(refreshedRace.GetProperty("latest").EnumerateArray());
+                Assert.Equal("Summit Fox", update.GetProperty("name").GetString());
                 Assert.False(update.GetProperty("official").GetBoolean());
                 Assert.Equal(tvRace.GetProperty("latest")[0].GetProperty("key").GetString(), update.GetProperty("key").GetString());
+            }
+            // Refresh the shared snapshot generation for each disclosure case.
+            using var viewer = Factory.CreateClient();
+            var tvUrl = path + "/live-tv";
+            var settings = (await manager.GetFromJsonAsync<JsonElement>(tvUrl)).GetProperty("settings");
+            long revision = 0;
+            foreach (var (approved, expected) in new[] {
+                ("Summit Fox", "Summit Fox"), (" ", "Public alias"), ("private@example.test", "")
+            })
+            {
+                runner.BibDisplayName = approved;
+                await db.SaveChangesAsync();
+                (await manager.PutAsJsonAsync(tvUrl, new { revision, publicEnabled = true, settings })).EnsureSuccessStatusCode();
+                revision++;
+                var publicScreen = await viewer.GetFromJsonAsync<JsonElement>($"/api/v1/public/events/{eventId}/live-tv");
+                var privateScreen = await manager.GetFromJsonAsync<JsonElement>(tvUrl + "/snapshot");
+                foreach (var view in new[] { publicScreen, privateScreen })
+                {
+                    Assert.DoesNotContain("PrivateGivenName", view.GetRawText());
+                    Assert.DoesNotContain("private@example.test", view.GetRawText());
+                    var row = view.GetProperty("races")[0];
+                    Assert.Equal(expected, row.GetProperty("latest")[0].GetProperty("name").GetString());
+                    Assert.Equal(expected, row.GetProperty("updates")[0].GetProperty("finish").GetProperty("name").GetString());
+                }
             }
             using var reversed = await manager.PostAsJsonAsync(classify,
                 new { classification = OfficialClassification.Pending, expectedRevision = 1, reason = "Reopen for review" });
@@ -925,6 +1009,7 @@ public sealed partial class MySqlApiIntegrationTests
         }
         finally
         {
+            await db.Set<LiveTvProfile>().Where(x => x.EventId == eventId).ExecuteDeleteAsync();
             await db.Set<OfficialRunnerDecision>().Where(x => x.EventId == eventId).ExecuteDeleteAsync();
             await db.Set<AcceptedTiming>().Where(x => x.EventId == eventId).ExecuteDeleteAsync();
             await db.Set<TimingDecision>().Where(x => db.Set<TimingObservation>().Any(o => o.EventId == eventId && o.Id == x.ObservationId)).ExecuteDeleteAsync();

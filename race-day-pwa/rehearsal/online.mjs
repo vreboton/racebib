@@ -111,6 +111,7 @@ try {
   await admin.getByRole('button', { name: 'Sign in' }).click()
   await admin.waitForURL((url) => !url.pathname.endsWith('/login'))
 
+  for (const status of ['Published', 'RegistrationOpen']) await api(base + '/status', 'PATCH', { status })
   const layout = await api(base + '/configuration')
   for (const { course, distanceKm } of races) {
     const points = layout.courses.find((c) => c.id === course.id).checkpoints
@@ -199,8 +200,6 @@ try {
       { active: true },
     )
   for (const status of [
-    'Published',
-    'RegistrationOpen',
     'RegistrationClosed',
     'Ready',
   ])

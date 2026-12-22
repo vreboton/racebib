@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -12,6 +13,173 @@ namespace RaceTiming.Api.Tests;
 
 public sealed partial class MySqlApiIntegrationTests
 {
+    [MySqlIntegrationFact]
+    [Trait("Category", "MySqlIntegration")]
+    public async Task LiveTvRechecksAccessAtPublication()
+    {
+        foreach (var scenario in new[] { "public", "grant", "editor", "warm", "revoke", "waiter", "version" })
+        {
+            await using var data = new MySqlTestData(Services);
+            var owner = await data.CreateAccountAsync();
+            var org = await data.CreateOrganizerAsync(owner, OrganizerRole.EventAdministrator);
+            var id = await data.CreateEventAsync(org, EventStatus.Live);
+            using var editor = await CheckInClient(owner);
+            using var guest = Factory.CreateClient();
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
+            var path = $"/api/v1/events/{id}";
+            var tv = path + "/timing/live-tv";
+            var display = $"/api/v1/public/events/{id}/live-tv";
+            var grant = scenario is "grant" or "version";
+            try
+            {
+                var settings = (await editor.GetFromJsonAsync<JsonElement>(tv)).GetProperty("settings");
+                (await editor.PutAsJsonAsync(tv, new { revision = 0, settings, publicEnabled = true })).EnsureSuccessStatusCode();
+                if (grant)
+                {
+                    using var issued = await editor.PostAsync(tv + "/session", null);
+                    var secret = (await issued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("secret").GetString();
+                    guest.DefaultRequestHeaders.Authorization = new("TV", secret);
+                    display = tv + "/session/snapshot";
+                }
+                if (scenario == "warm") (await guest.GetAsync(display)).EnsureSuccessStatusCode();
+
+                using var release = new ManualResetEventSlim();
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var stage = scenario == "warm" ? "tv.publish" : "tv.generate";
+                using var listener = new ActivityListener
+                {
+                    ShouldListenTo = source => source.Name == "RaceBib.LiveTv",
+                    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                    ActivityStarted = activity =>
+                    {
+                        if (activity.OperationName == "tv.wait") waiting.TrySetResult();
+                        if (activity.OperationName == "tv.generate" && scenario == "warm")
+                            entered.TrySetException(new InvalidOperationException("Expected cached snapshot"));
+                        if (activity.OperationName == stage && entered.TrySetResult() && !release.Wait(TimeSpan.FromSeconds(20)))
+                            throw new TimeoutException(scenario);
+                    }
+                };
+                ActivitySource.AddActivityListener(listener);
+                var reads = new List<Task<HttpResponseMessage>>
+                {
+                    scenario == "editor" ? editor.GetAsync(tv + "/snapshot") : guest.GetAsync(display)
+                };
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    if (scenario == "waiter")
+                    {
+                        reads.Add(guest.GetAsync(display));
+                        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                    if (scenario == "revoke")
+                        (await editor.PutAsJsonAsync(tv, new { revision = 1, settings, publicEnabled = false })).EnsureSuccessStatusCode();
+                    else if (scenario == "version")
+                        await db.Events.Where(e => e.Id == id).ExecuteUpdateAsync(q =>
+                            q.SetProperty(e => e.UpdatedAt, e => e.UpdatedAt.AddSeconds(1)));
+                    else
+                        (await editor.PatchAsJsonAsync(path + "/status", new {
+                            status = scenario == "grant" ? "Cancelled" : "Completed"
+                        })).EnsureSuccessStatusCode();
+                }
+                finally { release.Set(); }
+                foreach (var result in await Task.WhenAll(reads))
+                {
+                    Assert.Equal(grant ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, result.StatusCode);
+                    Assert.DoesNotContain("serverUtc", await result.Content.ReadAsStringAsync());
+                    result.Dispose();
+                }
+                if (grant) Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(display)).StatusCode);
+            }
+            finally { await db.Set<LiveTvProfile>().Where(x => x.EventId == id).ExecuteDeleteAsync(); }
+        }
+    }
+
+    [MySqlIntegrationFact]
+    [Trait("Category", "MySqlIntegration")]
+    public async Task LiveTvIsBoundToOneLivePeriod()
+    {
+        await using var data = new MySqlTestData(Services);
+        var owner = await data.CreateAccountAsync();
+        var org = await data.CreateOrganizerAsync(owner, OrganizerRole.EventAdministrator);
+        var id = await data.CreateEventAsync(org);
+        using var editor = await CheckInClient(owner);
+        using var guest = Factory.CreateClient();
+        using var screen = Factory.CreateClient();
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
+        var path = $"/api/v1/events/{id}";
+        var tv = path + "/timing/live-tv";
+        var display = $"/api/v1/public/events/{id}/live-tv";
+        var notices = tv + "/announcements";
+        var read = tv + "/session/snapshot";
+        var message = new { title = "Finish", message = "Welcome", priority = "Normal", active = true };
+        Task SetFixtureStatus(EventStatus status) => db.Events.Where(e => e.Id == id)
+            .ExecuteUpdateAsync(q => q.SetProperty(e => e.Status, status));
+        async Task Grant(HttpClient client)
+        {
+            using var result = await editor.PostAsync(tv + "/session", null);
+            result.EnsureSuccessStatusCode();
+            var grant = await result.Content.ReadFromJsonAsync<JsonElement>();
+            client.DefaultRequestHeaders.Authorization = new("TV", grant.GetProperty("secret").GetString());
+            (await client.GetAsync(read)).EnsureSuccessStatusCode();
+        }
+        try
+        {
+            await SetFixtureStatus(EventStatus.Live);
+            var config = await editor.GetFromJsonAsync<JsonElement>(tv);
+            var settings = config.GetProperty("settings");
+            var enable = new { revision = 0, settings, publicEnabled = true };
+            (await editor.PutAsJsonAsync(tv, enable)).EnsureSuccessStatusCode();
+            using var created = await editor.PostAsJsonAsync(notices, message);
+            created.EnsureSuccessStatusCode();
+            var link = notices + "/" + (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            foreach (var status in Enum.GetValues<EventStatus>().Where(s => s != EventStatus.Live))
+            {
+                await SetFixtureStatus(EventStatus.Live);
+                await Grant(screen);
+                (await guest.GetAsync(display)).EnsureSuccessStatusCode();
+                // Simulate non-Live legacy data with public viewing still enabled.
+                await SetFixtureStatus(status);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.GetAsync(tv)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.PutAsJsonAsync(tv, enable)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.PostAsJsonAsync(notices, message)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.PutAsJsonAsync(link, message)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.DeleteAsync(link + "?revision=1")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.PostAsync(tv + "/session", null)).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await editor.GetAsync(tv + "/snapshot")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(display)).StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await screen.GetAsync(read)).StatusCode);
+            }
+
+            await SetFixtureStatus(EventStatus.Live);
+            await Grant(screen);
+            (await editor.PatchAsJsonAsync(path + "/status", new { status = "Completed" })).EnsureSuccessStatusCode();
+            Assert.False(await db.Set<LiveTvProfile>().Where(p => p.EventId == id).Select(p => p.PublicEnabled).SingleAsync());
+            // Terminal statuses cannot reopen via the lifecycle. Simulate a restored Live event
+            // without polling the old grant during the closed period.
+            await SetFixtureStatus(EventStatus.Live);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await screen.GetAsync(read)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(display)).StatusCode);
+            var restored = await editor.GetFromJsonAsync<JsonElement>(tv);
+            Assert.Equal(settings.GetRawText(), restored.GetProperty("settings").GetRawText());
+            Assert.Equal("Welcome", Assert.Single(restored.GetProperty("messages").EnumerateArray()).GetProperty("message").GetString());
+            await Grant(screen);
+            (await editor.PutAsJsonAsync(tv, new { revision = 2, settings, publicEnabled = true })).EnsureSuccessStatusCode();
+            (await guest.GetAsync(display)).EnsureSuccessStatusCode();
+            (await editor.PatchAsJsonAsync(path + "/status", new { status = "Cancelled" })).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Unauthorized, (await screen.GetAsync(read)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(display)).StatusCode);
+        }
+        finally
+        {
+            await db.Set<LiveTvAnnouncement>().Where(x => x.EventId == id).ExecuteDeleteAsync();
+            await db.Set<LiveTvProfile>().Where(x => x.EventId == id).ExecuteDeleteAsync();
+        }
+    }
+
     [MySqlIntegrationFact]
     [Trait("Category", "MySqlIntegration")]
     public async Task LiveTvChecksPermissionsSchedulesAndRevocationBeforeUsingSharedTiming()
@@ -36,6 +204,9 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(url)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync(url + "/snapshot")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(display)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await editor.GetAsync(url)).StatusCode);
+            await db.Events.Where(x => x.Id == id || x.Id == next)
+                .ExecuteUpdateAsync(x => x.SetProperty(e => e.Status, EventStatus.Live));
             var config = await editor.GetFromJsonAsync<JsonElement>(url);
             var settings = config.GetProperty("settings");
             Assert.Equal(5, settings.GetProperty("enabled").GetArrayLength());
@@ -52,8 +223,7 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(HttpStatusCode.BadRequest, (await editor.PutAsJsonAsync(url, new { settings = invalid })).StatusCode);
             (await editor.PutAsJsonAsync(url, update)).EnsureSuccessStatusCode();
             Assert.Equal(HttpStatusCode.Conflict, (await editor.PutAsJsonAsync(url, update)).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(display)).StatusCode);
-            await db.Events.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(e => e.Status, EventStatus.Published));
+            // Public access requires both the explicit opt-in and a Live event.
             var first = await guest.GetFromJsonAsync<JsonElement>(display);
             Assert.Empty(first.GetProperty("races").EnumerateArray());
             var message = new { revision = 0, title = "Safety", message = "Shelter at the aid station", priority = "Emergency", active = true };

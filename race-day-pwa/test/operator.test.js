@@ -293,6 +293,58 @@ test('saves consecutive offline crossings and automatically resolves them after 
   }
 })
 
+test('rechecks a legacy lookup miss only by request and keeps its identity across arming', async () => {
+  const { window, get, start } = await operatorFixture()
+  const original = {
+    bib: '2001', assignment, observationId: randomUUID(), key: randomUUID(), deviceId: randomUUID(),
+    observedAtUtc: '2026-12-22T02:18:24.012Z', capturedOffline: true, state: 'Rejected', retryCount: 0,
+    message: 'Bib was not found at this checkpoint. Ask Race Control to reconcile the locally saved capture.',
+  }
+  window.sessionStorage.setItem('racebib.checkpoint.captures.u', JSON.stringify([original,
+    { ...original, observationId: randomUUID(), bib: '2002', message: 'Checkpoint access changed.' },
+    { ...original, observationId: randomUUID(), bib: '2011', body: { observationId: 'prior' } },
+  ]))
+  const posts = []
+  let lookups = 0
+  window.fetch = async (url, options) => {
+    if (url.endsWith('/timing-clock')) return json({ serverUtc: new Date().toISOString() })
+    if (url.endsWith('/timing-assignments')) return json([assignment])
+    if (url.endsWith('/checkpoints/cp/registrations?bib=2001')) {
+      if (++lookups === 1) return new Response(JSON.stringify({ code: 'checkpoint_not_armed' }), { status: 404 })
+      return json({ registrationId: 'runner', raceId: 'race', bibNumber: '2001',
+        occurrences: [{ occurrenceId: 'start' }, { occurrenceId: 'finish' }] })
+    }
+    posts.push({ body: JSON.parse(options.body), key: options.headers['Idempotency-Key'] })
+    return json({ observationId: original.observationId, outcome: 'AmbiguousOccurrence' })
+  }
+  const buttons = () => [...get('captures').querySelectorAll('button')].filter(b => b.textContent === 'Recheck saved bib')
+  try {
+    start()
+    await waitFor(() => buttons().length === 1 && !buttons()[0].disabled)
+    assert.equal(lookups, 0)
+    buttons()[0].click()
+    await waitFor(() => get('captures').textContent.includes('No armed timing visits'))
+    assert.equal(posts.length, 0)
+    const recheck = buttons()[0]
+    recheck.click()
+    recheck.click()
+    await waitFor(() => get('queue-summary').textContent.includes('1 recorded'))
+    get('sync-now').click()
+    await new Promise(resolve => setTimeout(resolve, 70))
+    assert.equal(lookups, 2)
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].key, original.key)
+    assert.equal(posts[0].body.observationId, original.observationId)
+    assert.equal(posts[0].body.deviceId, original.deviceId)
+    assert.equal(posts[0].body.observedAtUtc, original.observedAtUtc)
+    assert.equal(posts[0].body.assignmentGeneration, assignment.generation)
+    assert.equal(posts[0].body.occurrenceId, null)
+    assert.equal(buttons().length, 0)
+  } finally {
+    window.close()
+  }
+})
+
 test('an expired permit pauses offline entry and leaves the original station on a pending crossing', async () => {
   const { window, get, start, enableOffline } = await operatorFixture()
   const other = { ...assignment, checkpointId: 'next', name: 'Next aid' }

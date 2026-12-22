@@ -53,7 +53,7 @@
     <v-select v-model="managementTab" :items="managementViews" label="Event workspace" density="compact"
       variant="outlined" hide-details class="d-sm-none mt-5" />
     <section v-if="managementTab === 'registrations'" id="registrations" role="tabpanel" aria-labelledby="registrations-tab">
-      <RegistrationPanel :key="event.id" :event-id="event.id" :organizer-id="event.organizerId" :zone="event.timeZoneId" />
+      <RegistrationPanel :key="`${event.id}:${event.status}`" :registration-open="event.status === 'RegistrationOpen'" :event-id="event.id" :organizer-id="event.organizerId" :zone="event.timeZoneId" />
     </section>
     <section v-else-if="managementTab === 'race-control'" id="race-control" role="tabpanel" aria-labelledby="race-control-tab">
       <RaceControlPanel :key="`${event.id}:${auth.user?.id ?? ''}`" :event-id="event.id" :zone="event.timeZoneId" />
@@ -89,7 +89,7 @@ const errorMessage = ref('')
 const success = ref(false)
 const changingStatus = ref<EventStatus | null>(null)
 const canEdit = computed(() => Boolean(event.value && auth.canManageOrganizer(event.value.organizerId)))
-const canTv = computed(() => auth.user?.organizerMemberships.some(m =>
+const canTv = computed(() => event.value?.status === 'Live' && auth.user?.organizerMemberships.some(m =>
   m.organizerId === event.value?.organizerId && ['EventAdministrator', 'RaceDirector'].includes(m.role)))
 const managementViews = computed(() => canEdit.value ? [
   { value: 'registrations', title: 'Runner Registrations' },

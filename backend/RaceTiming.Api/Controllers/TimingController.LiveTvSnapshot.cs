@@ -18,17 +18,18 @@ public sealed partial class TimingController
     private static readonly SemaphoreSlim[] TvLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1)).ToArray();
 
     private sealed record ViewingGrant(Guid EventId, Guid OrganizerId, string UserId, string? Version,
-        string? JwtId, DateTimeOffset Expires);
+        string? JwtId, DateTime EventVersion, DateTimeOffset Expires);
 
     [HttpPost("live-tv/session")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> IssueTvSession(Guid eventId, [FromServices] IMemoryCache cache, CancellationToken ct) =>
         ReadRaceControl(eventId, ct, item =>
         {
+            if (item.Status != EventStatus.Live) return Task.FromResult<IActionResult>(NotFound());
             var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var expires = DateTimeOffset.UtcNow.AddHours(12);
             var grant = new ViewingGrant(eventId, item.OrganizerId, Actor, User.FindFirstValue(PasswordSessions.Claim),
-                User.FindFirstValue("jti"), expires);
+                User.FindFirstValue("jti"), item.UpdatedAt, expires);
             cache.Set(("tv-grant", secret), grant, expires);
             return Task.FromResult<IActionResult>(Ok(new { secret, expires }));
         });
@@ -37,7 +38,7 @@ public sealed partial class TimingController
     [AllowAnonymous] // Only a TV grant is accepted here. It never authenticates a principal.
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> SessionSnapshot(Guid eventId, [FromServices] IMemoryCache cache, CancellationToken ct) =>
-        WithGenerationRetry(eventId, ct, async () =>
+        WithGenerationRetry(eventId, cache, ct, async () =>
         {
             var header = Request.Headers.Authorization.ToString();
             if (header.Length != 67 || !header.StartsWith("TV ", StringComparison.Ordinal)) return Unauthorized();
@@ -47,16 +48,18 @@ public sealed partial class TimingController
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
             var item = await EnabledEvents.AsNoTracking().SingleOrDefaultAsync(x => x.Id == eventId &&
                 x.OrganizerId == grant.OrganizerId, ct);
-            if (item is null || !await db.Users.AnyAsync(x => x.Id == grant.UserId && x.IsActive, ct) ||
+            if (item is null || item.Status != EventStatus.Live || item.UpdatedAt != grant.EventVersion ||
+                !await db.Users.AnyAsync(x => x.Id == grant.UserId && x.IsActive, ct) ||
                 !await db.OrganizerMemberships.AnyAsync(m => m.UserId == grant.UserId && m.OrganizerId == grant.OrganizerId &&
                     m.IsActive && (m.Role == OrganizerRole.EventAdministrator || m.Role == OrganizerRole.RaceDirector), ct) ||
                 await PasswordSessions.For(db, grant.UserId).Select(x => x.Value).SingleOrDefaultAsync(ct) != grant.Version ||
                 await db.RevokedTokens.AnyAsync(x => x.JwtId == grant.JwtId, ct))
             {
                 cache.Remove(key);
-                return Unauthorized();
+                return item is not null && item.Status != EventStatus.Live
+                    ? Unauthorized(new { code = "event_not_live" }) : Unauthorized();
             }
-            var result = await Screen(item, false, cache, ct);
+            var result = await Screen(item, false, cache, ct, grant);
             await tx.CommitAsync(ct);
             return result;
         });
@@ -68,13 +71,87 @@ public sealed partial class TimingController
         public Task ExecuteResultAsync(ActionContext context) => throw new InvalidOperationException();
     }
 
+    private static readonly System.Diagnostics.ActivitySource SnapshotActivity = new("RaceBib.LiveTv");
+
+    private sealed class Prepared(Event item, long revision, bool isPublic, ViewingGrant? grant, object payload)
+        : OkObjectResult(payload)
+    {
+        public Event Item => item;
+        public long Revision => revision;
+        public bool IsPublic => isPublic;
+        public ViewingGrant? Grant => grant;
+    }
+
+    // The generation transaction has been disposed. Take the lifecycle row lock BEFORE
+    // establishing a fresh consistent read. Its first nonlocking read linearizes access.
+    private async Task<IActionResult> Publish(Prepared response, IMemoryCache cache, CancellationToken ct)
+    {
+        using var publishing = SnapshotActivity.StartActivity("tv.publish");
+        var original = response.Item;
+        var grant = response.Grant;
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var current = (await db.Events.FromSqlInterpolated(
+            $"SELECT * FROM Events WHERE Id = {original.Id} FOR SHARE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();
+        if (current is null || current.OrganizerId != original.OrganizerId ||
+            current.Status != EventStatus.Live || current.UpdatedAt != original.UpdatedAt)
+        {
+            if (grant is not null)
+            {
+                RemoveGrant();
+                return current is not null && current.Status != EventStatus.Live
+                    ? Unauthorized(new { code = "event_not_live" }) : Unauthorized();
+            }
+            return !response.IsPublic && current is not null && current.Status != EventStatus.Live
+                ? NotFound(new { code = "event_not_live" }) : NotFound();
+        }
+
+        var access = await EnabledEvents.Where(e => e.Id == original.Id)
+            .Select(e => new {
+                Profile = db.Set<LiveTvProfile>().Where(p => p.EventId == e.Id)
+                    .Select(p => new { p.Revision, p.PublicEnabled }).SingleOrDefault()
+            }).SingleOrDefaultAsync(ct);
+        if (access is null || (response.IsPublic && access.Profile?.PublicEnabled != true)) return NotFound();
+        if ((access.Profile?.Revision ?? 0) != response.Revision) return new BusySnapshot();
+
+        if (!response.IsPublic)
+        {
+            var user = grant?.UserId ?? Actor;
+            var version = grant is null ? User.FindFirstValue(PasswordSessions.Claim) : grant.Version;
+            var jwt = grant is null ? User.FindFirstValue("jti") : grant.JwtId;
+            var sessions = PasswordSessions.For(db, user);
+            var allowed = await db.OrganizerMemberships.AnyAsync(m => m.UserId == user &&
+                m.OrganizerId == original.OrganizerId && m.IsActive &&
+                (m.Role == OrganizerRole.EventAdministrator || m.Role == OrganizerRole.RaceDirector) &&
+                db.Users.Any(u => u.Id == user && u.IsActive) &&
+                !db.RevokedTokens.Any(t => t.JwtId == jwt) &&
+                sessions.Select(s => s.Value).FirstOrDefault() == version, ct);
+            if (grant is not null)
+            {
+                if (!allowed || grant.Expires <= DateTimeOffset.UtcNow ||
+                    !cache.TryGetValue<ViewingGrant>(GrantKey(), out var active) || active != grant)
+                {
+                    RemoveGrant();
+                    return Unauthorized();
+                }
+            }
+            else if (!allowed) return Forbid();
+        }
+        await tx.CommitAsync(ct);
+        return response;
+
+        (string, string) GrantKey() => ("tv-grant", Request.Headers.Authorization.ToString()[3..]);
+        void RemoveGrant() => cache.Remove(GrantKey());
+    }
+
     private static SemaphoreSlim Gate(Guid id) => TvLocks[(uint)id.GetHashCode() % TvLocks.Length];
-    private static async Task<IActionResult> WithGenerationRetry(Guid id, CancellationToken ct, Func<Task<IActionResult>> read)
+    private async Task<IActionResult> WithGenerationRetry(Guid id, IMemoryCache cache, CancellationToken ct, Func<Task<IActionResult>> read)
     {
         while (true)
         {
             var result = await read();
+            if (result is Prepared prepared) result = await Publish(prepared, cache, ct);
             if (result is not BusySnapshot) return result;
+            using var waiting = SnapshotActivity.StartActivity("tv.wait");
             var gate = Gate(id);
             await gate.WaitAsync(ct);
             gate.Release();
@@ -84,17 +161,17 @@ public sealed partial class TimingController
     [HttpGet("live-tv/snapshot")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> TvSnapshot(Guid eventId, [FromServices] IMemoryCache cache, CancellationToken ct) =>
-        WithGenerationRetry(eventId, ct, () => ReadRaceControl(eventId, ct, item => Screen(item, false, cache, ct)));
+        WithGenerationRetry(eventId, cache, ct, () => ReadRaceControl(eventId, ct, item => Screen(item, false, cache, ct)));
 
     [HttpGet("/api/v1/public/events/{eventId:guid}/live-tv")]
     [AllowAnonymous]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<IActionResult> PublicTv(Guid eventId, [FromServices] IMemoryCache cache, CancellationToken ct) =>
-        WithGenerationRetry(eventId, ct, async () =>
+        WithGenerationRetry(eventId, cache, ct, async () =>
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var item = await EnabledEvents.AsNoTracking().SingleOrDefaultAsync(x => x.Id == eventId &&
-            x.Status != EventStatus.Cancelled && x.Status != EventStatus.Draft, ct);
+            x.Status == EventStatus.Live, ct);
         if (item is null) return NotFound();
         var result = await Screen(item, true, cache, ct);
         await tx.CommitAsync(ct);
@@ -102,8 +179,9 @@ public sealed partial class TimingController
     });
 
     private sealed record TvData(DateTimeOffset Generated, object[] Races, HashSet<Guid> Included);
-    private async Task<IActionResult> Screen(Event item, bool isPublic, IMemoryCache cache, CancellationToken ct)
+    private async Task<IActionResult> Screen(Event item, bool isPublic, IMemoryCache cache, CancellationToken ct, ViewingGrant? grant = null)
     {
+        if (item.Status != EventStatus.Live) return NotFound();
         // Never cache access decisions, schedules, unpublished text or audit fields.
         var profile = await db.Set<LiveTvProfile>().AsNoTracking().SingleOrDefaultAsync(x => x.EventId == item.Id, ct);
         if (isPublic && profile?.PublicEnabled != true) return NotFound();
@@ -117,6 +195,7 @@ public sealed partial class TimingController
             {
                 if (!cache.TryGetValue(key, out snapshot))
                 {
+                    using var generating = SnapshotActivity.StartActivity("tv.generate");
                     snapshot = await BuildScreen(item, settings, ct);
                     if (snapshot is null) return Problem(statusCode: 422, title: "Select fewer races for this screen.");
                     cache.Set(key, snapshot, TimeSpan.FromSeconds(10));
@@ -128,7 +207,7 @@ public sealed partial class TimingController
         var messages = await Messages(item.Id).AsNoTracking().Where(x => x.Active &&
             (!x.StartsUtc.HasValue || x.StartsUtc <= now) && (!x.ExpiresUtc.HasValue || now < x.ExpiresUtc))
             .OrderByDescending(x => x.ModifiedUtc).ThenBy(x => x.Id).Take(50).ToListAsync(ct);
-        return Ok(new {
+        return new Prepared(item, profile?.Revision ?? 0, isPublic, grant, new {
             name = ScreenText(item.Name), organizer = settings.Branding ? ScreenText(item.OrganizerName) : "",
             zone = EventsController.BrowserTimeZone(item.TimeZoneId), settings,
             generated = snapshot!.Generated, serverUtc = Utc(now), snapshot.Races,
@@ -179,11 +258,15 @@ public sealed partial class TimingController
         var entries = await (from roster in db.Set<TimingRosterEntry>().AsNoTracking()
             join r in registrations on roster.RegistrationId equals r.Id
             where roster.EventId == eventId && roster.RaceId == r.RaceId
-            select new { Roster = roster, r.RegistrationStatus, r.Runner.PublicDisplayName, r.Runner.Gender,
+            select new { Roster = roster, r.RegistrationStatus, r.BibDisplayName, r.Runner.PublicDisplayName, r.Runner.Gender,
                 Category = r.RaceCategory == null ? null : r.RaceCategory.Name }).ToArrayAsync(ct);
         var timing = await CalculateResults(eventId, setups, entries.Select(e => e.Roster).ToArray(), ct, false, visits);
         var grouped = entries.Select((e, i) => new { e.Roster.RaceId, Bib = ScreenText(e.Roster.BibNumber),
-            Name = ScreenText(e.PublicDisplayName), Category = ScreenText(e.Category), Gender = Division(e.Gender),
+            Name = ScreenText(e.PublicDisplayName),
+            FinishName = e.RegistrationStatus == RegistrationStatus.Confirmed
+                ? ScreenText(string.IsNullOrWhiteSpace(e.BibDisplayName) ? e.PublicDisplayName : e.BibDisplayName)
+                : "",
+            Category = ScreenText(e.Category), Gender = Division(e.Gender),
             Progress = new OperationsProgress(timing[i], e.RegistrationStatus,
                 latestDecisions.GetValueOrDefault(e.Roster.RegistrationId)?.Classification ?? OfficialClassification.Pending)
         }).ToLookup(x => x.RaceId);
@@ -233,7 +316,7 @@ public sealed partial class TimingController
                     var t = x.Progress.Timing;
                     var f = t.ProvisionalFinish!;
                     var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{race.Id}:{t.RegistrationId}")))[..24];
-                    return new { t.RegistrationId, Eligible = TvRanking.Eligible(x.Progress), Finish = new TvFinish(key, x.Bib, x.Name, x.Category, x.Gender, f.CrossingAtUtc,
+                    return new { t.RegistrationId, Eligible = TvRanking.Eligible(x.Progress), Finish = new TvFinish(key, x.Bib, x.FinishName, x.Category, x.Gender, f.CrossingAtUtc,
                         f.ResultsElapsedMicroseconds, x.Progress.Classification == OfficialClassification.Finished &&
                             latestDecisions[t.RegistrationId].EvidenceFingerprint == OfficialTimingPolicy.Fingerprint(t, false)) };
                 }).ToArray();
