@@ -8,6 +8,7 @@
         <form id="login">
           <label for="email">Account email</label><input id="email" type="email" autocomplete="username" required>
           <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+          <label><input id="remember" type="checkbox"> Remember me for 30 days</label>
           <button type="submit">Sign in</button>
         </form>
         <section id="station" hidden>

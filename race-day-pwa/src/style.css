@@ -25,6 +25,7 @@ p:empty { display: none; }
   border-radius: .9rem;
   padding: .9rem;
 }
+#remember { width: 1.2rem; min-height: 1.2rem; vertical-align: middle; margin: 0 .35rem 0 0; }
 #login { max-width: 27rem; margin: 1rem auto; }
 label { display: block; font-weight: 650; }
 input, select, button { min-height: 48px; font: inherit; border-radius: .55rem; padding: .55rem .75rem; }

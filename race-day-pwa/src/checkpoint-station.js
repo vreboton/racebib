@@ -10,6 +10,9 @@ import { captureLockName, retryDelay } from './offline-policy.js'
 export function startCheckpoint() {
   const el = id => document.getElementById(id)
   const sessionKey = 'racebib.checkpoint.session'
+  const selector = () => document.cookie.match(/(?:^|; )rb-station=([^;]+)/)?.[1]
+  const mark = id => { document.cookie = 'rb-station=' + id + '; Path=/; Max-Age=2592000; SameSite=Strict; Secure' }
+  let restoring = false
   const deviceKey = 'racebib.checkpoint.device'
   const offlineAccountKey = 'racebib.checkpoint.offline-account'
   const snapshotKey = accountId => 'racebib.checkpoint.snapshot.' + accountId
@@ -226,6 +229,7 @@ export function startCheckpoint() {
 
   async function api(path, { body, key, operator = session, denialStation, accountProbe = false } = {}) {
     const headers = { Accept: 'application/json' }
+    if (path.startsWith('/auth/')) headers['X-RaceBib-App'] = 'checkpoint'
     if (operator) headers.Authorization = 'Bearer ' + operator.accessToken
     if (body) headers['Content-Type'] = 'application/json'
     if (key) headers['Idempotency-Key'] = key
@@ -501,7 +505,30 @@ export function startCheckpoint() {
   }
 
   async function probe(loadAssignments = false, forceSync = false) {
-    if (!session?.accessToken || !navigator.onLine) return
+    if (!navigator.onLine || restoring) return
+    const id = selector()
+    if (id && /^[a-f0-9]{32}$/.test(id) && (!session?.accessToken ||
+        (session.rememberId === id && Date.parse(session.expiresAtUtc) <= Date.now() + 30000))) {
+      const previous = session
+      restoring = true
+      try {
+        const restored = await api('/auth/remember', { body: { id }, operator: null })
+        if (session !== previous || selector() !== id || restored.rememberId !== id ||
+            (previous && previous.user.id !== restored.user.id)) return
+        sessionStorage.setItem(sessionKey, JSON.stringify(restored))
+        if (previous) Object.assign(previous, restored)
+        else await setSession(restored, true)
+        el('signin-required').hidden = true
+        loadAssignments = true
+      } catch (error) {
+        if (error.status === 401 && selector() === id) {
+          mark('standard')
+          notice('Remembered sign-in expired. Sign in again to synchronize.')
+        }
+        return
+      } finally { restoring = false }
+    }
+    if (!session?.accessToken) return
     forceRequested ||= forceSync
     if (probing) return
     const operator = session
@@ -559,7 +586,7 @@ export function startCheckpoint() {
   }
 
   function expireSession() {
-    sessionStorage.removeItem(sessionKey)
+    try { sessionStorage.removeItem(sessionKey) } catch { /* Close the station even without storage. */ }
     void setSession(undefined)
   }
 
@@ -953,8 +980,10 @@ export function startCheckpoint() {
     notice()
     el('login').querySelector('button').disabled = true
     try {
-      const operator = await api('/auth/login', { body: { email: el('email').value.trim(), password: el('password').value }, operator: null })
+      const operator = await api('/auth/login', { body: { email: el('email').value.trim(), password: el('password').value, rememberMe: el('remember').checked }, operator: null })
       if (session && session.user.id !== operator.user.id && !confirmLeaving()) return
+      mark(operator.rememberId || 'standard')
+      el('remember').checked = false
       sessionStorage.setItem(sessionKey, JSON.stringify(operator))
       await setSession(operator, true)
       await probe(true)
@@ -972,13 +1001,23 @@ export function startCheckpoint() {
   el('logout').addEventListener('click', async () => {
     if (!confirmLeaving()) return
     const operator = session
-    localStorage.removeItem(offlineAccountKey)
-    const revocation = denyAuthorization(operator, { signOut: true })
+    let durable = true
+    const id = operator.rememberId
+    try { if (!selector() || selector() === (id || 'standard')) mark('out') } catch { durable = false }
+    try { localStorage.removeItem(offlineAccountKey) } catch { durable = false }
     expireSession()
+    const revocation = denyAuthorization(operator, { signOut: true })
     notice('Signed out. Pending captures stay on this device for your account.')
-    await revocation
-    if (!operator?.accessToken) return
-    try { await api('/auth/logout', { body: {}, operator }) } catch { /* Local session is already cleared. */ }
+    try {
+      await Promise.all([
+        id && api('/auth/forget', { body: { id }, operator: null }),
+        operator.accessToken && api('/auth/logout', { body: {}, operator }),
+        revocation,
+      ])
+      if (!durable && !session) notice('Signed out locally. Storage failed. Sign-out may not survive restart.')
+    } catch {
+      if (!session) notice('Signed out locally. Server sign-out was not confirmed. Remembered access may remain valid until expiry. Captures stay saved.')
+    }
   })
   el('capture').addEventListener('submit', async event => {
     event.preventDefault()
@@ -1126,12 +1165,13 @@ export function startCheckpoint() {
   try {
     deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID()
     localStorage.setItem(deviceKey, deviceId)
-    const cachedAccount = localStorage.getItem(offlineAccountKey)
-    const authenticated = JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
+    const id = selector()
+    const cachedAccount = id !== 'out' && localStorage.getItem(offlineAccountKey)
+    const authenticated = id !== 'out' && JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
     const operator = authenticated && (!cachedAccount || cachedAccount === authenticated.user.id) ? authenticated :
-      cachedAccount ? { user: { id: cachedAccount } } : undefined
+      cachedAccount ? { user: { id: cachedAccount }, rememberId: id?.length === 32 ? id : undefined } : undefined
     void setSession(operator).then(() => {
-      if (session) void probe(true)
+      if (session || id?.length === 32) void probe(true)
     })
   } catch (error) {
     notice('This device could not initialize secure capture storage. ' + error.message)

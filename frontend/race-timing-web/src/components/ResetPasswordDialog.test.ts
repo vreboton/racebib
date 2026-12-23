@@ -73,7 +73,7 @@ it('stays at sign-in until a matching replacement is accepted', async () => {
   await field('Confirm new password').setValue('New-fixture-1!')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(login).toHaveBeenLastCalledWith(user.email, 'temporary', 'New-fixture-1!')
+  expect(login).toHaveBeenLastCalledWith(user.email, 'temporary', 'New-fixture-1!', false)
   expect(replace).toHaveBeenCalledWith('/')
   wrapper.unmount()
 })

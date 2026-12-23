@@ -43,6 +43,7 @@
             :disabled="loading" maxlength="256" required
             :error-messages="confirmation && confirmation !== replacement ? 'Passwords must match.' : ''" />
         </template>
+        <v-checkbox v-model="remember" label="Remember me for 30 days" hide-details />
         <v-btn block color="primary" size="large" type="submit" :loading="loading" :disabled="!canSubmit">
           {{ changing ? 'Change password and sign in' : 'Sign in' }}
         </v-btn>
@@ -63,6 +64,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const email = ref('')
+const remember = ref(false)
 const password = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -84,7 +86,7 @@ async function submit() {
   errorMessage.value = ''
 
   try {
-    await auth.login(email.value.trim(), password.value, changing.value ? replacement.value : undefined)
+    await auth.login(email.value.trim(), password.value, changing.value ? replacement.value : undefined, remember.value)
     cancelChange()
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     await router.replace(redirect)

@@ -140,6 +140,7 @@ public sealed class PlatformAdministrationController(
             var admins = await users.GetUsersInRoleAsync(AppRoles.SystemAdministrator);
             if (admins.Count(u => u.IsActive) <= 1) return Conflict(new ProblemDetails { Status = 409, Title = "The last active System Administrator cannot be deactivated." });
         }
+        if (!request.IsActive) target.SecurityStamp = Guid.NewGuid().ToString("N");
         target.IsActive = request.IsActive;
         audit.Record(User, request.IsActive ? "Platform.UserReactivated" : "Platform.UserDeactivated", "User", target.Id,
             metadata: null);

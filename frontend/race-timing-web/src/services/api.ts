@@ -7,6 +7,8 @@ export const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
+  if (config.headers.Authorization) return config
+  if (config.url === '/auth/forget' || config.url === '/auth/remember') return config
   const token = sessionStorage.getItem('racebib.accessToken')
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
@@ -16,6 +18,8 @@ api.interceptors.response.use(
   response => response,
   (error: unknown) => {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
+      if (['/auth/remember', '/auth/logout', '/auth/forget'].includes(error.config?.url ?? ''))
+        return Promise.reject(error)
       const current = sessionStorage.getItem('racebib.accessToken')
       const sent = error.config?.headers.get('Authorization')
       if (current && sent !== `Bearer ${current}`) return Promise.reject(error)
