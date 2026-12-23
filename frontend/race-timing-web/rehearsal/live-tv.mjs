@@ -178,19 +178,34 @@ if (size === 100 && process.env.TV_CLIENTS == null) {
         await screen.setViewportSize({ width, height })
         await screen.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
         const ok = await screen.locator('.canvas').evaluate(el => {
-          const footer = el.querySelector('footer').getBoundingClientRect()
+          const ticker = el.querySelector('.ticker')?.getBoundingClientRect()
+          const canvas = el.getBoundingClientRect()
+          if (!ticker || Math.abs(ticker.width - canvas.width) > 1 || Math.abs(ticker.bottom - canvas.bottom) > 1) return false
           const content = el.querySelectorAll('.hero h3,.hero p,.competitor,.point,.arrivals,.stats,.race-strip')
           return el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1 &&
-            [...content].every(item => item.getBoundingClientRect().bottom <= footer.top + 1 &&
+            [...content].every(item => item.getBoundingClientRect().bottom <= ticker.top + 1 &&
               item.scrollHeight <= item.clientHeight + 1 && item.scrollWidth <= item.clientWidth + 1)
         })
         if (!ok) console.log('Verified layout metrics', await screen.locator('.canvas').evaluate(el =>
-          JSON.stringify([el, ...el.querySelectorAll('.hero h3,.hero p,footer')].map(item =>
+          JSON.stringify([el, ...el.querySelectorAll('.hero h3,.hero p,.ticker')].map(item =>
             [item.tagName,item.clientWidth,item.scrollWidth,item.clientHeight,item.scrollHeight,item.getBoundingClientRect().bottom]))))
         assert.ok(ok, name + ' overflow at ' + width)
         await screen.screenshot({ path: resolve(output, name + '-' + height + '.png') })
       }
     }
+    const track = screen.locator('.ticker .ticker-track')
+    await track.waitFor()
+    await screen.emulateMedia({ reducedMotion: 'reduce' })
+    await screen.locator('.ticker .viewport.reading[tabindex="0"]').waitFor({ state: 'visible', timeout: 5000 })
+    assert.equal(await track.evaluate(el => getComputedStyle(el).animationName), 'none')
+    await screen.emulateMedia({ reducedMotion: 'no-preference' })
+    await screen.locator('.ticker .viewport:not(.reading)[tabindex="-1"]').waitFor({ state: 'visible', timeout: 5000 })
+    await screen.waitForFunction(() => {
+      const strip = document.querySelector('.ticker .ticker-track')
+      return strip?.getAnimations().some(animation => animation.playState === 'running')
+    }, null, { timeout: 5000 })
+    assert.ok(await track.evaluate(el => el.getAnimations().some(animation => animation.playState === 'running')))
+    assert.notEqual(await track.evaluate(el => getComputedStyle(el).animationName), 'none')
     for (const [i, name] of names.entries()) {
       if (i) await screen.keyboard.press('ArrowRight')
       if (name === 'checkpoints') {

@@ -17,8 +17,14 @@ export function useLiveTv(eventId: string, publicView: boolean) {
   const interval = computed(() => (settings.value?.rotationSeconds ?? 20) * 1000)
   const stale = computed(() => !snapshot.value || failed.value ||
     now.value - received.value > (settings.value!.refreshSeconds + 12) * 1000)
-  const active = computed(() => activeMessages(snapshot.value?.messages ?? [], now.value))
+  // Preserve the list between clock ticks. Polls supply new objects even for unchanged notices.
+  const active = computed<Snapshot['messages']>(previous => {
+    const items = activeMessages(snapshot.value?.messages ?? [], now.value)
+    return previous && items.length === previous.length && items.every((m, i) => m === previous[i])
+      ? previous : items
+  })
   const emergencies = computed(() => active.value.filter(m => m.priority === 'Emergency'))
+  const ticker = computed(() => emergencies.value.length ? emergencies.value : active.value)
   const emergency = computed(() => emergencies.value[Math.floor(now.value / 15000) % emergencies.value.length])
   const recent = computed(() => latest(snapshot.value?.races ?? []))
   const arrivals = computed(() => {
@@ -166,5 +172,5 @@ export function useLiveTv(eventId: string, publicView: boolean) {
     document.removeEventListener('visibilitychange', reconnect)
   })
   return { snapshot, mode, visits, paused, stale, denied, notLive, active, emergency, spotlight, important, recent, now,
-    change, step, toggle: () => { manual.value = !paused.value }, progress: computed(() => elapsedMs.value / interval.value) }
+    change, step, toggle: () => { manual.value = !paused.value }, ticker }
 }

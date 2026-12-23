@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import LiveTvPage from '../../pages/LiveTvPage.vue'
 import LiveTvScreen from './LiveTvScreen.vue'
 import { Highlights, labels, readScreen, retryMs, totals, type Mode, type Snapshot, type TvRace } from '../../services/liveTv'
 
@@ -291,4 +293,163 @@ it('bounds a long synthetic session without replay after old decisions resurface
   expect(h.keys).toHaveLength(30)
   h.update([entry(50101)], false)
   expect(h.keys).toEqual([])
+})
+
+it('hides the entire ticker when no notices are active and keeps the event clock local', async () => {
+  current.messages = []
+  const screen = open()
+  await advance(0)
+  expect(screen.find('.ticker').exists()).toBe(false)
+  expect(screen.find('.progress').exists()).toBe(false)
+  expect(screen.get('.connection time').text()).toBe('Updated 12:00:00')
+  expect(screen.text()).not.toMatch(/Asia\/Manila|Venue display|RaceBib/)
+})
+
+it('preserves server order, DOM identity and pause across polls and rotation', async () => {
+  current.messages[0]!.message = 'Gate opens now'
+  const screen = open()
+  await advance(0)
+  expect(screen.get('.ticker .item').text()).toBe('Notice — Gate opens now')
+  current.messages.push({ ...current.messages[0]!, id: 'two', title: 'Second', message: 'New course' })
+  await advance(15)
+  expect(screen.findAll('.ticker .item').map(el => el.text())).toEqual(['Notice — Gate opens now', 'Second — New course'])
+  const track = screen.get('.ticker-track').element
+  await screen.get('[aria-label="Pause ticker"]').trigger('click')
+  current.messages[0]!.revision++
+  await advance(16)
+  expect(screen.text()).toContain('Latest finishers')
+  expect(screen.get('.ticker-track').element).toBe(track)
+  expect(screen.get('.ticker-track').classes()).toContain('paused')
+  await screen.get('[aria-label="Resume ticker"]').trigger('click')
+  expect(screen.get('.ticker-track').classes()).not.toContain('paused')
+  current.messages = []
+  await advance(15)
+  expect(screen.find('.ticker').exists()).toBe(false)
+})
+
+it('replaces normal notices with emergencies and resumes after withdrawal or offline expiry', async () => {
+  const normal = current.messages[0]!
+  const urgent = { ...normal, id: 'alert', title: 'Shelter', message: 'Stop now', priority: 'Emergency' as const }
+  current.messages.push(urgent)
+  const screen = open()
+  await advance(0)
+  expect(screen.get('.ticker.urgent').text()).toContain('Stop now')
+  expect(screen.get('.ticker').text()).not.toContain('Notice')
+  current.messages = [normal]
+  await advance(15)
+  expect(screen.get('.ticker').text()).toContain('Notice')
+  current.messages.push({ ...urgent, expiresUtc: '2026-12-17T04:00:48Z' })
+  await advance(15)
+  expect(screen.get('.ticker').text()).toContain('Stop now')
+  get.mockRejectedValueOnce(new Error('offline'))
+  await advance(19)
+  expect(screen.get('.ticker').text()).toContain('Notice')
+  expect(screen.text()).not.toContain('Stop now')
+})
+
+it('drops an expired last notice between polls', async () => {
+  current.messages[0]!.expiresUtc = '2026-12-17T04:00:03Z'
+  const screen = open()
+  await advance(0)
+  expect(screen.find('.ticker').exists()).toBe(true)
+  await advance(4)
+  expect(screen.find('.ticker').exists()).toBe(false)
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('discards the previous event when the public display route changes', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { name: 'public-tv', path: '/public/events/:id/live-tv', component: LiveTvPage },
+  ] })
+  await router.push('/public/events/a/live-tv')
+  const page = mount(LiveTvPage, { global: { plugins: [router] } })
+  mounted.push(page)
+  await advance(0)
+  expect(page.get('.ticker').text()).toContain('Notice')
+  current.messages = []
+  await router.push('/public/events/b/live-tv')
+  await advance(0)
+  expect(page.find('.ticker').exists()).toBe(false)
+  expect(get.mock.calls.at(-1)?.[0]).toBe('b')
+})
+
+it('makes the static strip keyboard scrollable and cleans up the motion listener', async () => {
+  const media = Object.assign(new EventTarget(), { matches: true })
+  const remove = vi.spyOn(media, 'removeEventListener')
+  vi.stubGlobal('matchMedia', () => media)
+  try {
+    const screen = open()
+    await advance(0)
+    expect(screen.get('.viewport').attributes('tabindex')).toBe('0')
+    media.matches = false
+    media.dispatchEvent(new Event('change'))
+    await advance(0)
+    expect(screen.get('.viewport').attributes('tabindex')).toBe('-1')
+    current.messages = []
+    await advance(15)
+    expect(remove).toHaveBeenCalledWith('change', expect.any(Function))
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('identifies each race without labeling event-wide messages and reacts to race renaming', async () => {
+  current.races.push({ ...current.races[0]!, id: 'b', name: '30KM' })
+  const base = { ...current.messages[0]!, title: 'Start', message: 'At noon' }
+  current.messages = [base, ...['a', 'b', 'unknown'].map(id => ({ ...base, id, raceId: id }))]
+  const screen = open()
+  await advance(0)
+  const titles = () => screen.findAll('.ticker strong').map(item => item.text())
+  expect(titles()).toEqual(['Start', '[Trail] Start', '[30KM] Start', '[Race unavailable] Start'])
+  const before = screen.get('.ticker-track').element
+  current.races[0]!.name = '60KM'
+  await advance(15)
+  expect(titles()[1]).toBe('[60KM] Start')
+  expect(screen.get('.ticker-track').element).not.toBe(before)
+})
+
+it('keeps changed notices readable through emergency, clearance and resume while paused', async () => {
+  const screen = open()
+  await advance(0)
+  await screen.get('.ticker button').trigger('click')
+  current.messages[0]!.message = 'New instructions'
+  await advance(15)
+  expect(screen.get('.viewport.reading').text()).toContain('New instructions')
+  const strip = screen.get('.ticker-track').element
+  await advance(15)
+  expect(screen.get('.ticker-track').element).toBe(strip)
+  current.messages.push({ ...current.messages[0]!, id: 'safety', priority: 'Emergency', raceId: 'a', title: 'Shelter' })
+  await advance(15)
+  expect(screen.get('.urgent .reading strong').text()).toBe('[Trail] Shelter')
+  expect(screen.get('.hero.emergency').text()).toContain('Trail')
+  current.messages.pop()
+  await advance(15)
+  expect(screen.get('.viewport.reading').text()).toContain('New instructions')
+  expect(screen.get('.viewport').attributes('tabindex')).toBe('0')
+  await screen.get('[aria-label="Resume ticker"]').trigger('click')
+  expect(screen.find('.reading').exists()).toBe(false)
+  expect(screen.get('.ticker-track').classes()).not.toContain('paused')
+})
+
+it.each([true, false])('keeps long titles and branding in a separate row from controls (preview=%s)', async preview => {
+  const screen = mount(LiveTvScreen, { props: { eventId: 'event', publicView: false, preview } })
+  mounted.push(screen)
+  await advance(0)
+  expect(screen.find('nav').exists()).toBe(preview)
+  await screen.get('main').trigger('pointermove')
+  expect(screen.find('header + nav').exists()).toBe(true)
+  expect(screen.get('header h1').text()).toBe(current.name.trim())
+  expect(screen.get('header small').text()).toBe(current.organizer)
+  await advance(4)
+  expect(screen.find('nav').exists()).toBe(false)
+  expect(screen.find('.ticker').exists()).toBe(true)
+})
+
+it('removes paused event announcements permanently on Live access rejection', async () => {
+  const screen = open(false)
+  await advance(0)
+  await screen.get('.ticker button').trigger('click')
+  get.mockRejectedValueOnce({ response: { status: 401, data: { code: 'event_not_live' } } })
+  await advance(45)
+  expect(screen.find('.ticker').exists()).toBe(false)
+  expect(screen.text()).toContain('This event is not live')
+  expect(get).toHaveBeenCalledTimes(2)
 })

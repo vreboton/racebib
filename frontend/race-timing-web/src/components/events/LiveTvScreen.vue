@@ -1,15 +1,30 @@
 <template>
   <main ref="root" class="screen" :class="{ light: data?.settings.theme === 'light' }" @pointermove="wake" @click="wake">
-    <section class="canvas">
+    <section class="canvas" :class="{ operating: controls }">
       <header>
         <div class="crest" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M3 50 25 12l9 16 7-12 20 34H45l-5-8-5 8H19l9-15-3-5-12 20Z" fill="currentColor"/></svg></div>
         <div class="event">
-          <small>{{ data?.organizer || 'RaceBib' }}</small>
-          <h1>{{ data?.name || 'Live TV' }}</h1>
+          <small v-if="data?.settings.branding && data.organizer">{{ data.organizer }}</small>
+          <h1 v-fit>{{ data?.name || 'Live TV' }}</h1>
         </div>
-        <div class="status" :class="{ stale }"><i></i>{{ denied ? 'Unavailable' : stale ? (data ? 'Stale data' : 'Offline') : 'Connected' }}</div>
-        <time v-if="!denied">{{ clock(now) }}</time>
+        <time v-if="!denied" class="clock">{{ clock(now) }}</time>
+        <div class="connection">
+          <div class="status" :class="{ stale }"><i></i>{{ denied ? 'Unavailable' : stale ? (data ? 'Stale data' : 'Offline') : 'Connected' }}</div>
+          <time v-if="data">Updated {{ clock(data.generated) }}</time>
+        </div>
       </header>
+      <nav v-if="controls" @focusin="holdControls" @focusout="wake" @click.stop @pointermove.stop="wake" aria-label="Display controls">
+        <button v-if="preview" @click="$emit('close')">Close preview</button>
+        <button @click="fullscreen">Fullscreen</button>
+        <template v-if="data">
+          <button @click="step(-1)">Previous</button>
+          <button @click="toggle">{{ paused ? 'Resume' : 'Pause' }}</button>
+          <button @click="step(1)">Next</button>
+          <select aria-label="Display mode" :value="mode" @change="change(($event.target as HTMLSelectElement).value as Mode)">
+            <option v-for="m in modes(data.settings)" :key="m" :value="m">{{ labels[m] }}</option>
+          </select>
+        </template>
+      </nav>
       <div v-if="!data" class="empty">
         <h2>{{ denied ? 'Live display unavailable' : 'Waiting for race data' }}</h2>
         <p v-if="notLive">This event is not live. Live race updates are currently unavailable.</p>
@@ -99,29 +114,14 @@
           <section v-else :key="mode" class="empty">{{ mode === 'checkpoints' ? 'Waiting for armed checkpoints' : 'No active announcements' }}</section>
         </Transition>
       </template>
-      <footer v-if="!denied">
-        <b>RaceBib</b><span>{{ stale && data ? 'Connection interrupted · Showing last snapshot' : paused ? 'Rotation paused' : 'Venue display' }}</span>
-        <span>{{ data ? 'Updated ' + clock(data.generated) + ' · ' + data.zone : 'Reconnecting' }}</span>
-        <div class="progress" :style="{ transform: 'scaleX(' + progress + ')' }"></div>
-      </footer>
+      <LiveTvTicker v-if="data" :messages="tickerItems" />
     </section>
-    <nav v-if="controls || preview" @click.stop @pointermove.stop="wake" aria-label="Display controls">
-      <button v-if="preview" @click="$emit('close')">Close preview</button>
-      <button @click="fullscreen">Fullscreen</button>
-      <template v-if="data">
-        <button @click="step(-1)">Previous</button>
-        <button @click="toggle">{{ paused ? 'Resume' : 'Pause' }}</button>
-        <button @click="step(1)">Next</button>
-        <select aria-label="Display mode" :value="mode" @change="change(($event.target as HTMLSelectElement).value as Mode)">
-          <option v-for="m in modes(data.settings)" :key="m" :value="m">{{ labels[m] }}</option>
-        </select>
-      </template>
-    </nav>
   </main>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, type ObjectDirective } from 'vue'
+import LiveTvTicker from './LiveTvTicker.vue'
 import { useLiveTv } from '../../composables/useLiveTv'
 import { elapsed, labels, modes, totals, type Finish, type Mode } from '../../services/liveTv'
 import { formatCutoff } from '../../services/cutoff'
@@ -129,7 +129,7 @@ import { formatCutoff } from '../../services/cutoff'
 const props = defineProps<{ eventId: string; publicView: boolean; preview?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const { snapshot: data, mode, visits, paused, stale, denied, notLive, active, emergency, spotlight, important,
-  recent, now, change, step, toggle, progress } = useLiveTv(props.eventId, props.publicView)
+  recent, now, change, step, toggle, ticker } = useLiveTv(props.eventId, props.publicView)
 function runnerName(finish: Finish) { return finish.name?.trim() || 'Bib ' + finish.bib }
 
 // Fit the rendered glyphs rather than estimating width by character count.
@@ -168,16 +168,20 @@ const vFit: ObjectDirective<HTMLElement> = {
 const root = ref<HTMLElement>()
 const controls = ref(false)
 let hide: ReturnType<typeof setTimeout>
+function holdControls() { clearTimeout(hide) }
 function wake() {
   controls.value = true
   clearTimeout(hide)
-  hide = setTimeout(() => { controls.value = false }, 3500)
+  hide = setTimeout(() => {
+    if (!root.value?.querySelector('nav:focus-within')) controls.value = false
+  }, 3500)
 }
 async function fullscreen() {
   if (document.fullscreenElement) await document.exitFullscreen()
   else await root.value?.requestFullscreen?.()
 }
 function keys(e: KeyboardEvent) {
+  if (e.key === 'Tab') wake()
   if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLButtonElement || e.ctrlKey || e.altKey || e.metaKey) return
   if (e.code === 'Space') { e.preventDefault(); toggle() }
   else if (e.key === 'ArrowRight') step(1)
@@ -187,7 +191,10 @@ function keys(e: KeyboardEvent) {
   else return
   wake()
 }
-onMounted(() => window.addEventListener('keydown', keys))
+onMounted(() => {
+  window.addEventListener('keydown', keys)
+  if (props.preview) wake()
+})
 onUnmounted(() => { clearTimeout(hide); window.removeEventListener('keydown', keys) })
 const formatter = computed(() => new Intl.DateTimeFormat('en-GB', {
   timeZone: data.value?.zone ?? 'UTC', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -196,7 +203,13 @@ function clock(at?: number | string | null) { return at ? formatter.value.format
 function since(at?: string) { return at ? elapsed((now.value - Date.parse(at)) * 1000) : '—' }
 function result(f: Finish) { return f.official ? 'Official' : 'Provisional' }
 const races = computed(() => data.value?.races ?? [])
-function raceName(id: string | null) { return races.value.find(r => r.id === id)?.name || 'All races' }
+function raceName(id: string | null) {
+  if (id == null) return 'All races'
+  return races.value.find(r => r.id === id)?.name.trim() || 'Race unavailable'
+}
+const tickerItems = computed(() => ticker.value.map(item => ({
+  ...item, raceName: item.raceId == null ? null : raceName(item.raceId),
+})))
 function pick<T>(list: T[], index: number) { return list[index % list.length] }
 const focus = computed(() => pick(races.value.flatMap(race => (race.starts.length ? race.starts : [undefined])
   .map(start => ({ race, start }))), visits.value.overview))
