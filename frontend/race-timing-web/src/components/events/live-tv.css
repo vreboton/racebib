@@ -10,6 +10,9 @@
   display:grid; grid-template-rows:14% 14% 1fr 10%; padding:0 3.4%; overflow:hidden;
   background:radial-gradient(ellipse at 92% -20%,#18c89920,transparent 48%),var(--base) }
 .canvas.operating { grid-template-rows:12% 6% 10% 1fr 10% }
+/* Let the emergency strip consume only the space its wrapped text requires. */
+.canvas:has(> .urgent) { grid-template-rows:14% 14% minmax(0,1fr) minmax(10%,max-content) }
+.canvas.operating:has(> .urgent) { grid-template-rows:12% 6% 10% minmax(0,1fr) minmax(10%,max-content) }
 .canvas.operating > .empty { grid-row:4 }
 .canvas * { min-width:0; line-height:1.2 }
 header,.heading,.completion>div:first-child { display:flex; align-items:center; gap:1.6cqw }
@@ -74,6 +77,24 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
 .hero.important { border-color:var(--warm) }
 .hero.emergency { background:#981f32; color:white; border-color:#ffbfbb }
 .hero.emergency small { color:white }
+.hero.emergency h3 { overflow:visible; text-overflow:clip }
+.hero.emergency:has(.compact) { padding:.6cqw 2cqw; gap:.4cqw }
+.hero.emergency:has(.compact) h3 { font-size:1.9cqw; line-height:1.2 }
+.hero.emergency:has(.compact) p { font-size:1.55cqw; line-height:1.2 }
+/* Preserve the canvas-relative type scale in roomy panels. Once the hero
+   becomes a size container, its children's cqw would refer to the hero. */
+.hero.emergency:not(:has(.compact)) { container: emergency-panel / size; font-size:1cqw }
+@container emergency-panel (width > 0px) {
+  .hero.emergency small { font-size:1.6em }
+  .hero.emergency h3 { font-size:4.3em }
+  .hero.emergency p { font-size:3em }
+}
+/* The full-height panel is about 2.74:1. A taller ticker can reduce
+   the available height even for one noncompact emergency. */
+@container emergency-panel (min-aspect-ratio: 14/5) {
+  .hero.emergency h3 { font-size:11cqh }
+  .hero.emergency p { font-size:8cqh }
+}
 .finishers .line { grid-template-columns: 14fr 44fr 24fr 18fr }
 .finishers .line>:last-child { text-align:right }
 .finishers .competitor { min-height:0 }
