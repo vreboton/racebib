@@ -7,7 +7,7 @@
           <small v-if="data?.settings.branding && data.organizer">{{ data.organizer }}</small>
           <h1 v-fit>{{ data?.name || 'Live TV' }}</h1>
         </div>
-        <time v-if="!denied" class="clock">{{ clock(now) }}</time>
+        <time v-if="!denied" class="clock">{{ raceElapsed }}</time>
         <div class="connection">
           <div class="status" :class="{ stale }"><i></i>{{ denied ? 'Unavailable' : stale ? (data ? 'Stale data' : 'Offline') : 'Connected' }}</div>
           <time v-if="data">Updated {{ clock(data.generated) }}</time>
@@ -123,7 +123,7 @@
 import { computed, onMounted, onUnmounted, ref, type ObjectDirective } from 'vue'
 import LiveTvTicker from './LiveTvTicker.vue'
 import { useLiveTv } from '../../composables/useLiveTv'
-import { elapsed, labels, modes, totals, type Finish, type Mode } from '../../services/liveTv'
+import { elapsed, labels, modes, totals, type Finish, type Mode, type TvRace } from '../../services/liveTv'
 import { formatCutoff } from '../../services/cutoff'
 
 const props = defineProps<{ eventId: string; publicView: boolean; preview?: boolean }>()
@@ -203,6 +203,15 @@ function clock(at?: number | string | null) { return at ? formatter.value.format
 function since(at?: string) { return at ? elapsed((now.value - Date.parse(at)) * 1000) : '—' }
 function result(f: Finish) { return f.official ? 'Official' : 'Provisional' }
 const races = computed(() => data.value?.races ?? [])
+const headerStart = computed(() => {
+  const longest = races.value.reduce<TvRace | undefined>((best, race) =>
+    !best || (race.distanceKm ?? 0) > (best.distanceKm ?? 0) ? race : best, undefined)
+  // Snapshot starts are current official declarations, ordered by gun time.
+  const gun = longest?.starts[0]?.at ?? longest?.scheduledGunUtc
+  return gun ? Date.parse(gun) : NaN
+})
+const raceElapsed = computed(() => Number.isFinite(headerStart.value)
+  ? elapsed(Math.max(0, now.value - headerStart.value) * 1000) : '00:00:00')
 function raceName(id: string | null) {
   if (id == null) return 'All races'
   return races.value.find(r => r.id === id)?.name.trim() || 'Race unavailable'

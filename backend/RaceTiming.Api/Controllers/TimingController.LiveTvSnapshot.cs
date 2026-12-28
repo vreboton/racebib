@@ -232,7 +232,7 @@ public sealed partial class TimingController
         var now = DateTimeOffset.UtcNow;
         var query = db.Races.AsNoTracking().Where(x => x.EventId == eventId && x.Status == RecordStatus.Active);
         if (settings.Races.Length > 0) query = query.Where(x => settings.Races.Contains(x.Id));
-        var races = await query.OrderBy(x => x.Name).ThenBy(x => x.Id).Select(x => new { x.Id, x.Name }).Take(101).ToArrayAsync(ct);
+        var races = await query.OrderBy(x => x.Name).ThenBy(x => x.Id).Select(x => new { x.Id, x.Name, x.DistanceKm }).Take(101).ToArrayAsync(ct);
         if (races.Length > 100) return null;
         if (races.Length == 0) return new(now, [], []);
         var ids = races.Select(x => x.Id).ToArray();
@@ -336,7 +336,9 @@ public sealed partial class TimingController
             var stations = RaceOperations.Checkpoints(visits[race.Id].ToArray(), progress, now, item.Status == EventStatus.Live);
             var totals = stats.GetValueOrDefault(race.Id);
             result.Add(new {
-                race.Id, name = ScreenText(race.Name), registered = totals?.Registered ?? 0, checkedIn = totals?.Checked ?? 0,
+                race.Id, race.DistanceKm, name = ScreenText(race.Name),
+                scheduledGunUtc = setup == null ? (DateTimeOffset?)null : Utc(setup.ScheduledGunUtc),
+                registered = totals?.Registered ?? 0, checkedIn = totals?.Checked ?? 0,
                 started = progress.Count(x => x.Started), onCourse = item.Status == EventStatus.Live ? progress.Count(x => x.Active) : 0,
                 finished = finishes.Length, official = finishes.Count(f => f.Official),
                 dns = Count(OfficialClassification.Dns), dnf = Count(OfficialClassification.Dnf), dq = Count(OfficialClassification.Dq),

@@ -118,6 +118,9 @@ for (const race of races) {
 }
 await configure()
 await post(tv + '/announcements', { title: 'Finish village opens at noon', message: 'Collect your finisher shirt at the pavilion. Please keep the finish chute clear for incoming runners.', priority: 'Normal', active: true })
+for (const title of ['Aid station open', 'Shuttle boarding']) {
+  await post(tv + '/announcements', { title, message: 'Meet at the pavilion.', priority: 'Normal', active: true })
+}
 const sample = await api(publicPath, 'GET', undefined, null)
 assert.equal(sample.races.length, 2)
 assert.equal(sample.races[0].latest.length, 7)
@@ -193,19 +196,43 @@ if (size === 100 && process.env.TV_CLIENTS == null) {
         await screen.screenshot({ path: resolve(output, name + '-' + height + '.png') })
       }
     }
-    const track = screen.locator('.ticker .ticker-track')
-    await track.waitFor()
-    await screen.emulateMedia({ reducedMotion: 'reduce' })
-    await screen.locator('.ticker .viewport.reading[tabindex="0"]').waitFor({ state: 'visible', timeout: 5000 })
-    assert.equal(await track.evaluate(el => getComputedStyle(el).animationName), 'none')
-    await screen.emulateMedia({ reducedMotion: 'no-preference' })
-    await screen.locator('.ticker .viewport:not(.reading)[tabindex="-1"]').waitFor({ state: 'visible', timeout: 5000 })
-    await screen.waitForFunction(() => {
-      const strip = document.querySelector('.ticker .ticker-track')
-      return strip?.getAnimations().some(animation => animation.playState === 'running')
-    }, null, { timeout: 5000 })
-    assert.ok(await track.evaluate(el => el.getAnimations().some(animation => animation.playState === 'running')))
-    assert.notEqual(await track.evaluate(el => getComputedStyle(el).animationName), 'none')
+    const ticker = screen.getByRole('complementary', { name: 'Announcements' })
+    const notice = ticker.locator('.item')
+    await notice.waitFor()
+    const titles = sample.messages.map(message => message.title)
+    assert.equal(new Set(titles).size, 3)
+    const first = titles.indexOf(await notice.locator('strong').innerText())
+    assert.ok(first >= 0)
+    for (const [step, reducedMotion] of ['reduce', 'no-preference'].entries()) {
+      await screen.emulateMedia({ reducedMotion })
+      const next = titles[(first + step + 1) % 3]
+      await ticker.getByText(next, { exact: true }).waitFor({ timeout: 25000 })
+      if (step === 1) {
+        // Vue may detach the leaving node just before Chrome settles its finished promise.
+        // Sample both live layers, then check the surviving announcement below.
+        await screen.waitForFunction(([previous, next]) => {
+          const layers = [...document.querySelectorAll('.ticker .item')]
+          if (layers.length !== 2) return false
+          const opacity = layers.map(el => Number(getComputedStyle(el).opacity))
+          return opacity.every(value => value > 0 && value < 1) &&
+            Math.abs(opacity[0] + opacity[1] - 1) < 0.01 &&
+            layers.every((el, i) => {
+              const animations = el.getAnimations()
+              return el.querySelector('strong').textContent === [previous, next][i] &&
+                animations.length === 1 && animations[0].transitionProperty === 'opacity' &&
+                animations[0].effect.getTiming().duration === 500
+            })
+        }, [titles[(first + step) % 3], next])
+        await screen.waitForFunction(title => {
+          const layers = document.querySelectorAll('.ticker .item')
+          return layers.length === 1 && layers[0].querySelector('strong').textContent === title &&
+            getComputedStyle(layers[0]).opacity === '1' && !layers[0].getAnimations().length
+        }, next)
+      }
+      assert.deepEqual(await notice.locator('strong').allTextContents(), [next])
+      assert.ok(await notice.evaluate(el => getComputedStyle(el).opacity === '1' &&
+        getComputedStyle(el).transform === 'none' && !el.getAnimations().length && el.scrollWidth <= el.clientWidth + 1))
+    }
     for (const [i, name] of names.entries()) {
       if (i) await screen.keyboard.press('ArrowRight')
       if (name === 'checkpoints') {
