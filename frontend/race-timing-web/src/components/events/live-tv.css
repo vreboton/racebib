@@ -54,6 +54,7 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
 .competitor { font-size:1.7cqw; border-top:1px solid var(--line) }
 .competitor:nth-child(even) { background:var(--panel) }
 .competitor b,.competitor strong { font-size:2cqw }
+.results:not(.finishers) .competitor > * { line-height:1.4 }
 .identity b,.identity small { display:block }
 .identity small { color:var(--muted); font-size:1.2cqw }
 .competitor span:last-child { color:var(--muted); font-size:1.42cqw }

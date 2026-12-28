@@ -323,6 +323,14 @@ public sealed partial class MySqlApiIntegrationTests
 
             var screen = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot");
             var tvRace = Assert.Single(screen.GetProperty("races").EnumerateArray());
+            // Replayed uploads produce one row. The missing mandatory first loop blocks the second.
+            var overall = tvRace.GetProperty("boards")[0];
+            Assert.Empty(overall.GetProperty("rows").EnumerateArray());
+            var leader = Assert.Single(overall.GetProperty("standings").EnumerateArray());
+            Assert.Equal("0042", leader.GetProperty("bib").GetString());
+            Assert.Equal(1, leader.GetProperty("sequence").GetInt32());
+            Assert.Equal(60_000_000L, leader.GetProperty("elapsed").GetInt64());
+
             Assert.Equal(1, tvRace.GetProperty("started").GetInt32());
             Assert.Equal(2, tvRace.GetProperty("starts").GetArrayLength());
             Assert.Equal(0, tvRace.GetProperty("checkpoints")[1].GetProperty("passed").GetInt32());
@@ -373,6 +381,21 @@ public sealed partial class MySqlApiIntegrationTests
             var confirmedBody = await confirmed.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(new[] { "Accepted", "SlotConflict" },
                 new[] { confirmedBody.GetProperty("outcome").GetString(), competitor.Body.GetProperty("outcome").GetString() }.Order());
+
+            // Once the earlier loop is accepted, the next generation includes both visits.
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                JsonElement nextScreen;
+                do
+                {
+                    await Task.Delay(500, timeout.Token);
+                    nextScreen = await manager.GetFromJsonAsync<JsonElement>(path + "/live-tv/snapshot", timeout.Token);
+                } while (nextScreen.GetProperty("generated").GetString() == screen.GetProperty("generated").GetString());
+                var updated = Assert.Single(nextScreen.GetProperty("races")[0].GetProperty("boards")[0]
+                    .GetProperty("standings").EnumerateArray());
+                Assert.Equal(3, updated.GetProperty("sequence").GetInt32());
+                Assert.Equal(1_080_000_000L, updated.GetProperty("elapsed").GetInt64());
+            }
 
             var clock = lateVisit with { ObservationId = Guid.NewGuid(), ObservedAtUtc = now.AddHours(1).ToOffset(TimeSpan.FromHours(8)) };
             var offsetless = JsonSerializer.SerializeToNode(clock, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();

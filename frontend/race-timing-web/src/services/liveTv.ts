@@ -32,7 +32,7 @@ export interface TvRace extends Counts {
   distanceKm?: number; scheduledGunUtc?: string | null
   id: string; name: string; basis: string; cutoffBasis: string; starts: { name: string; at: string }[]
   updates?: { finish: Finish; at: string; replacement: boolean }[]
-  latest: Finish[]; boards: { division: string; rows: Finish[] }[]
+  latest: Finish[]; boards: { division: string; rows: Finish[]; standings?: (Omit<Finish, "finish"> & { rank: number; checkpoint: string })[] }[]
   checkpoints: { sequence: number; name: string; distanceKm: number; passed: number
     latest: string | null; cutoffDurationSeconds: number | null
     arrivals: { at: string; bib: string; name: string }[] }[]

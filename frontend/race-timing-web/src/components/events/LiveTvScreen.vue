@@ -82,17 +82,17 @@
           </section>
           <section v-else-if="mode === 'leaderboard'" key="leaderboard" class="results">
             <div class="line legend">
-              <span>Bib</span><span>Runner</span><span>Order / division</span>
-              <span>Category</span><span>Elapsed</span><span>Status</span>
+              <span>Bib</span><span>Runner</span><span>Rank / division</span>
+              <span>Checkpoint</span><span>Elapsed</span><span>Status</span>
             </div>
-            <div class="line competitor" v-for="{ finish: f } in competitors" :key="f.key">
+            <div class="line competitor" v-for="f in leaders" :key="f.key">
               <strong>{{ f.bib }}</strong>
               <div class="identity"><b>{{ runnerName(f) }}</b></div>
-              <span>{{ '#' + (competitors.findIndex(row => row.finish.elapsed === f.elapsed) + 1) }}{{ f.division ? ' · ' + f.division : '' }}</span>
-              <span>{{ f.category || 'Open' }}</span>
+              <span>{{ '#' + f.rank }}{{ f.division ? ' · ' + f.division : '' }}</span>
+              <span v-fit>{{ 'checkpoint' in f ? f.checkpoint : 'Finish' }}</span>
               <strong>{{ elapsed(f.elapsed) }}</strong><span>{{ result(f) }}</span>
             </div>
-            <div v-if="!competitors.length" class="empty">Waiting for accepted finishes</div>
+            <div v-if="!leaders.length" class="empty">Waiting for accepted crossings</div>
           </section>
           <section v-else-if="mode === 'checkpoints' && station" key="checkpoint" class="checkpoint">
             <div class="point">
@@ -130,7 +130,7 @@ const props = defineProps<{ eventId: string; publicView: boolean; preview?: bool
 const emit = defineEmits<{ close: [] }>()
 const { snapshot: data, mode, visits, paused, stale, denied, notLive, active, emergency, spotlight, important,
   recent, now, change, step, toggle, ticker } = useLiveTv(props.eventId, props.publicView)
-function runnerName(finish: Finish) { return finish.name?.trim() || 'Bib ' + finish.bib }
+function runnerName(finish: Pick<Finish, 'name' | 'bib'>) { return finish.name?.trim() || 'Bib ' + finish.bib }
 
 // Fit the rendered glyphs rather than estimating width by character count.
 const observers = new WeakMap<HTMLElement, ResizeObserver>()
@@ -201,7 +201,7 @@ const formatter = computed(() => new Intl.DateTimeFormat('en-GB', {
 }))
 function clock(at?: number | string | null) { return at ? formatter.value.format(new Date(at)) : '—' }
 function since(at?: string) { return at ? elapsed((now.value - Date.parse(at)) * 1000) : '—' }
-function result(f: Finish) { return f.official ? 'Official' : 'Provisional' }
+function result(f: Pick<Finish, 'official'>) { return f.official ? 'Official' : 'Provisional' }
 const races = computed(() => data.value?.races ?? [])
 const headerStart = computed(() => {
   const longest = races.value.reduce<TvRace | undefined>((best, race) =>
@@ -223,14 +223,16 @@ function pick<T>(list: T[], index: number) { return list[index % list.length] }
 const focus = computed(() => pick(races.value.flatMap(race => (race.starts.length ? race.starts : [undefined])
   .map(start => ({ race, start }))), visits.value.overview))
 const board = computed(() => pick(races.value.flatMap(race => race.boards
-  .filter(b => b.rows.length || b.division === 'Overall').map(b => ({ race, ...b }))), visits.value.leaderboard))
+  .filter(b => (b.standings ?? b.rows).length || b.division === 'Overall').map(b => ({ race, ...b }))), visits.value.leaderboard))
 const station = computed(() => pick(races.value.flatMap(race => race.checkpoints.flatMap(point =>
   (point.cutoffDurationSeconds && race.cutoffBasis === 'Gun' && race.starts.length ? race.starts : [undefined])
     .map(start => ({ race, point, start })))), visits.value.checkpoints))
 const cutoff = computed(() => formatCutoff(station.value?.point.cutoffDurationSeconds,
   station.value?.start?.at, data.value?.zone ?? 'UTC', station.value?.race.cutoffBasis === 'Net' ? 'Individual start' : 'Gun pending'))
-const competitors = computed(() => mode.value === 'finishers' ? recent.value.slice(0, 6)
-  : board.value?.rows.filter(f => f.elapsed != null && f.elapsed >= 0).map(finish => ({ race: board.value!.race.name, finish })) ?? [])
+const competitors = computed(() => recent.value.slice(0, 6))
+const leaders = computed(() => board.value?.standings ??
+  board.value?.rows.filter(f => f.elapsed != null && f.elapsed >= 0)
+    .map((f, _, rows) => ({ ...f, rank: rows.findIndex(row => row.elapsed === f.elapsed) + 1 })) ?? [])
 const counts = computed(() => totals(races.value))
 const percentage = computed(() => counts.value.started ? Math.round(counts.value.finished * 100 / counts.value.started) : 0)
 const stats = computed(() => {
@@ -244,7 +246,7 @@ const heading = computed(() => emergency.value ? 'Emergency' : spotlight.value ?
 const context = computed(() => {
   if (notice.value || spotlight.value) return ''
   if (mode.value === 'leaderboard' && board.value) return [board.value.race.name, board.value.division,
-    (board.value.race.basis || '') + ' times · Provisional order'].join(' / ')
+    board.value.race.basis === 'Net' ? 'Net finish · Gun splits' : 'Gun times · Provisional order'].join(' / ')
   if (mode.value === 'checkpoints' && station.value) return [station.value.race.name, station.value.start?.name].filter(Boolean).join(' / ')
   return races.value.length + (races.value.length === 1 ? ' race' : ' races')
 })

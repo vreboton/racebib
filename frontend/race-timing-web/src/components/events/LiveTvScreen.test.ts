@@ -247,6 +247,49 @@ it('does not replay corrections or withdrawn finishers', () => {
   expect(highlights.keys).toEqual([])
 })
 
+it('shows server ranks and checkpoint times beyond a day on refresh', async () => {
+  current.settings.enabled = ['leaderboard']
+  const rows = [{ ...finish, checkpoint: 'Finish', rank: 1 },
+    { ...finish, key: 'b', checkpoint: 'Ridge', rank: 2, elapsed: 90061000000 }]
+  current.races[0]!.boards[0]!.standings = rows
+  const screen = open()
+  await advance(0)
+  expect(screen.text()).toContain('25:01:01')
+  expect(screen.text()).toContain('Ridge')
+  expect(screen.text()).toContain('#2')
+  current = structuredClone(current)
+  current.races[0]!.boards[0]!.standings!.pop()
+  await advance(16)
+  expect(screen.text()).not.toContain('Ridge')
+})
+
+it('restores legacy finish ties on refresh and respects server ranks when standings return', async () => {
+  current.settings.enabled = ['leaderboard']
+  const board = current.races[0]!.boards[0]!
+  board.rows = [90612, 90612, 90930].map((seconds, i) => ({
+    ...finish, key: String(i), bib: String(100 + i), elapsed: seconds * 1_000_000,
+  }))
+  // Equal times at different checkpoints do not imply a tie.
+  const standings = board.rows.map((row, i) => ({
+    ...row, checkpoint: ['Finish', 'Ridge', 'Valley'][i]!, rank: i + 1,
+  }))
+  board.standings = standings
+  const screen = open()
+  const ranks = () => screen.findAll('.competitor').map(row => row.text().match(/#\d+/)?.[0])
+  await advance(0)
+  expect(ranks()).toEqual(['#1', '#2', '#3'])
+
+  delete board.standings
+  await advance(15)
+  expect(ranks()).toEqual(['#1', '#1', '#3'])
+  expect(screen.text()).toContain('25:10:12')
+  expect(screen.text()).toContain('25:15:30')
+
+  board.standings = standings
+  await advance(15)
+  expect(ranks()).toEqual(['#1', '#2', '#3'])
+})
+
 it('omits null and negative elapsed times from numbered positions', async () => {
   current.settings.enabled = ['leaderboard']
   current.races[0]!.boards[0]!.rows.unshift({ ...finish, key: 'bad', name: 'Negative', elapsed: -1 },

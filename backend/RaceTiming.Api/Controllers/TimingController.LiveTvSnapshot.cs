@@ -309,13 +309,14 @@ public sealed partial class TimingController
             var runners = grouped[race.Id].ToArray();
             var progress = runners.Select(x => x.Progress).ToArray();
             int Count(OfficialClassification status) => progress.Count(x => x.Classification == status);
+            string DisplayKey(Guid id) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{race.Id}:{id}")))[..24];
             var candidates = runners.Where(x => !x.Progress.Excluded && x.Progress.Timing.ProvisionalFinish != null &&
                 !conflicts.Contains(x.Progress.Timing.RegistrationId))
                 .Select(x =>
                 {
                     var t = x.Progress.Timing;
                     var f = t.ProvisionalFinish!;
-                    var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{race.Id}:{t.RegistrationId}")))[..24];
+                    var key = DisplayKey(t.RegistrationId);
                     return new { t.RegistrationId, Eligible = TvRanking.Eligible(x.Progress), Finish = new TvFinish(key, x.Bib, x.FinishName, x.Category, x.Gender, f.CrossingAtUtc,
                         f.ResultsElapsedMicroseconds, x.Progress.Classification == OfficialClassification.Finished &&
                             latestDecisions[t.RegistrationId].EvidenceFingerprint == OfficialTimingPolicy.Fingerprint(t, false)) };
@@ -328,9 +329,17 @@ public sealed partial class TimingController
                     return new { finish = x.Finish, at = Utc(slot.DecidedAtUtc),
                         replacement = firstAcceptance[(slot.RegistrationId, slot.OccurrenceId)] < slot.DecidedAtUtc };
                 }).ToArray();
-            // No independent race places, tie breaks or age assignments. Only order the
-            // existing engine's provisional finish times for each supported view.
+            // Keep finish-only rows and arrival feeds intact for existing consumers.
             var timed = candidates.Where(x => x.Eligible).Select(x => x.Finish).OrderBy(x => x.Elapsed).ThenBy(x => x.Key).ToArray();
+            var standings = timed.Select(f => new TvRanking.Row(f.Key, f.Bib, f.Name, f.Division,
+                f.Category, 0, "Finish", f.Elapsed!.Value, true, f.Official)).ToList();
+            foreach (var runner in runners)
+            {
+                var id = runner.Progress.Timing.RegistrationId;
+                if (conflicts.Contains(id) || TvRanking.LatestActive(runner.Progress) is not { } visit) continue;
+                standings.Add(new(DisplayKey(id), runner.Bib, runner.FinishName, runner.Gender, runner.Category,
+                    visit.Sequence, ScreenText(visit.Name), visit.GunElapsedMicroseconds!.Value, false, false));
+            }
             var arrivals = runners.SelectMany(x => x.Progress.Timing.Visits.Where(v => v.CrossingAtUtc.HasValue)
                 .Select(v => new { v.OccurrenceId, v.CrossingAtUtc, x.Bib, x.Name })).ToLookup(x => x.OccurrenceId);
             var stations = RaceOperations.Checkpoints(visits[race.Id].ToArray(), progress, now, item.Status == EventStatus.Live);
@@ -346,6 +355,7 @@ public sealed partial class TimingController
                 basis = setup?.ResultsBasis.ToString(), cutoffBasis = setup?.CutoffBasis.ToString(),
                 updates, latest = finishes.OrderByDescending(f => f.Finish).ThenBy(x => x.Key).Take(20).ToArray(),
                 boards = new[] { "Overall", "Male", "Female" }.Select(division => new { division,
+                    standings = TvRanking.Board(standings, division),
                     rows = timed.Where(x => division == "Overall" || x.Division == division).Take(6).ToArray() }).ToArray(),
                 checkpoints = stations.Select(s => new { s.Sequence, name = ScreenText(s.Name), s.DistanceKm,
                     s.CutoffDurationSeconds, passed = s.AcceptedRunners, latest = s.LatestCrossingAtUtc,
