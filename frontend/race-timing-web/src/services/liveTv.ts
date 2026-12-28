@@ -29,6 +29,7 @@ export interface Counts {
   finished: number; official: number; dns: number; dnf: number; dq: number
 }
 export interface TvRace extends Counts {
+  distanceKm?: number; scheduledGunUtc?: string | null
   id: string; name: string; basis: string; cutoffBasis: string; starts: { name: string; at: string }[]
   updates?: { finish: Finish; at: string; replacement: boolean }[]
   latest: Finish[]; boards: { division: string; rows: Finish[] }[]

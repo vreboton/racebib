@@ -64,6 +64,7 @@ async function verify(browser, height, preview, timing = false) {
   let denied = false
   let requests = 0
   let serverOffset
+  let scheduledGun = start - 25 * 3600000
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><link rel="stylesheet" href="/style.css"><div id="app"></div><script type="module" src="/app.js"></script>' })
@@ -77,7 +78,10 @@ async function verify(browser, height, preview, timing = false) {
     return route.fulfill({ json: {
       name: 'Ilaya Trail Run — Mountain Challenge Championships and Endurance Festival',
       organizer: 'Highland Trail Series', zone: 'Asia/Manila', generated: now, serverUtc: now, messages,
-      races: [race, { ...race, id: 'b', name: '30KM', latest: [], boards: [], checkpoints: [] }],
+      races: [
+        { ...race, distanceKm: 60, scheduledGunUtc: new Date(scheduledGun).toISOString() },
+        { ...race, id: 'b', distanceKm: 30, name: '30KM', latest: [], boards: [], checkpoints: [] },
+      ],
       settings: { enabled: modes, order: modes, rotationSeconds: 20, refreshSeconds: 15,
         theme: 'dark', automatic: true, branding: true, priority: true, highlights: true, races: [] },
     } })
@@ -216,6 +220,9 @@ async function verify(browser, height, preview, timing = false) {
     await page.locator(['.finishers', '.overview', '.results:not(.finishers)', '.point', '.hero'][i]).first().waitFor()
     await settle()
     await layout(true)
+    assert.match(await page.locator('header .clock').innerText(), /^25:[0-5]\d:[0-5]\d$/)
+    assert.equal(await page.locator('header .status').textContent(), 'Connected')
+    assert.match(await page.locator('header .connection time').innerText(), /updated/i)
     if (!i) await shot('long-name')
     await page.clock.fastForward(4000)
     await layout(false)
@@ -544,6 +551,7 @@ async function verify(browser, height, preview, timing = false) {
   const origin = await page.evaluate(() => Date.now()) + 15100
   const epoch = Date.UTC(2026, 0, 1, 0, 0, 2)
   serverOffset = epoch - origin
+  scheduledGun = epoch - 25 * 3600000
   const clock = ms => new Date(ms + 8 * 3600000).toISOString().slice(11, 19) // Asia/Manila
   const timeline = []
   let mixedHeight
@@ -565,7 +573,8 @@ async function verify(browser, height, preview, timing = false) {
     const mainIndex = Math.floor(server / 15000) % queue.length
     const tickerIndex = Math.floor((target - origin) / 20000) % queue.length
     const panel = page.locator('.hero.emergency')
-    assert.equal(await page.locator('.clock').innerText(), clock(server))
+    const duration = '25:' + new Date(seconds * 1000).toISOString().slice(14, 19)
+    assert.equal(await page.locator('.clock').innerText(), duration)
     assert.equal(await panel.locator('h3').textContent(), queue[mainIndex].title)
     assert.equal(await panel.locator('p').textContent(), queue[mainIndex].message)
     assert.equal(await panel.locator('.compact').count(), mainIndex === 0 ? 0 : 2)
