@@ -37,7 +37,7 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
 .heading,.completion>div:first-child { justify-content:space-between }
 .heading span { text-align:right; color:var(--accent); font-size:1.55cqw; font-weight:600 }
 .overview { display:grid; grid-template-rows:53% 23% 24%; min-height:0 }
-.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:1cqw }
+.stats { display:grid; grid-template-columns:repeat(5,1fr); gap:1cqw }
 .stats>div,.point,.arrivals,.hero { background:var(--panel); border:1px solid var(--line); border-radius:1cqw }
 .stats>div { display:flex; flex-direction:column; justify-content:center; padding:0 1.6cqw }
 .stats strong { font-size:4.25cqw; letter-spacing:-.04em }
@@ -46,18 +46,17 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
 .completion strong { font-size:2cqw }
 .track { height:.65cqw; background:var(--line); border-radius:1cqw; margin:.4cqw 0 }
 .track i { display:block; height:100%; border-radius:inherit; background:var(--accent) }
-.completion p,.arrivals p,.point p { font-size:1.35cqw; color:var(--muted) }
+.arrivals p,.point p { font-size:1.35cqw; color:var(--muted) }
 .race-strip { display:grid; grid-template-columns:1.7fr repeat(4,1fr) 1.55fr; gap:1cqw; align-items:center; border-top:1px solid var(--line) }
 .race-strip b { display:block; margin-top:.45cqw; font-size:2.05cqw }
 .results { display:grid; grid-template-rows:9% repeat(6,1fr); min-height:0 }
-.line { display:grid; grid-template-columns:1fr 2.35fr 1.85fr 1.4fr 1.4fr 1.25fr; align-items:center; gap:1.1cqw; padding:0 1cqw }
+.line { display:grid; grid-template-columns:1fr 3.6fr 1.85fr 1.4fr 1.4fr; align-items:center; gap:1.1cqw; padding:0 1cqw }
 .competitor { font-size:1.7cqw; border-top:1px solid var(--line) }
 .competitor:nth-child(even) { background:var(--panel) }
 .competitor b,.competitor strong { font-size:2cqw }
 .results:not(.finishers) .competitor > * { line-height:1.4 }
 .identity b,.identity small { display:block }
 .identity small { color:var(--muted); font-size:1.2cqw }
-.competitor span:last-child { color:var(--muted); font-size:1.42cqw }
 .checkpoint { display:grid; grid-template-columns:42% 1fr; gap:1.5cqw }
 .point,.arrivals,.hero { display:flex; flex-direction:column; justify-content:center; padding:2.3cqw; gap:1.3cqw }
 .point h3 { font-size:3cqw }
@@ -109,7 +108,6 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
   letter-spacing:-.03em; line-height:1.02;
 }
 .finishers .race-category { color:var(--muted); font-size:1.6cqw }
-.finish-result small { font-size:1.02cqw; letter-spacing:.05em }
 .highlight { display:grid; grid-template-rows:17% minmax(0,1fr) 23%; gap:0; min-height:0 }
 .highlight small { color:var(--muted); font-size:2cqw }
 .highlight h3 { padding:0; font-size:7cqw; font-weight:750; letter-spacing:-.02em }

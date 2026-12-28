@@ -81,17 +81,22 @@ it('rotates through all five modes over 100 seconds independently of the 15-seco
   expect(screen.get('.clock').text()).toBe('00:00:00')
   expect(screen.text()).toContain('Race overview')
   expect(screen.text()).toContain('5%')
+  expect(screen.text()).not.toMatch(/DNS|DNF|DQ|official|provisional/i)
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:00:20')
   expect(screen.text()).toContain('Latest finishers')
   expect(screen.text()).toContain('Open')
-  expect(screen.text()).toContain('Provisional')
+  expect(screen.text()).not.toMatch(/Official|Provisional/)
   expect(screen.text()).toContain('01:02:03')
   expect(screen.text()).toContain(finish.name)
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:00:40')
   expect(screen.text()).toContain('Live leaderboard')
   expect(screen.text()).toContain('#1')
+  expect(screen.findAll('.legend span').map(cell => cell.text())).toEqual(
+    ['Bib', 'Runner', 'Rank / division', 'Checkpoint', 'Elapsed'])
+  expect(screen.get('.competitor').element.children).toHaveLength(5)
+  expect(screen.text()).not.toMatch(/Official|Provisional/)
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:01:00')
   expect(screen.text()).toContain('Checkpoint updates')
@@ -162,7 +167,7 @@ it.each([true, false])('shows every simultaneous finish with a safe name in four
   expect(screen.findAll('.legend span').map(cell => cell.text())).toEqual(
     ['Bib Number', 'Runner Name', 'Race Category', 'Elapsed Time'])
   expect(screen.findAll('.finisher-name').map(cell => cell.text()).sort()).toEqual([finish.name, 'Bib 0071'])
-  expect(screen.findAll('.finish-result small').map(cell => cell.text()).sort()).toEqual(['Official', 'Provisional'])
+  expect(screen.findAll('.finish-result').map(cell => cell.text())).toEqual(['01:02:03', '01:02:03'])
   expect(screen.findAll('.race-category').every(cell => cell.text() === 'Trail · Open')).toBe(true)
 })
 
@@ -189,7 +194,7 @@ it('keeps all 120 characters in both finisher views', async () => {
   expect(screen.get('.highlight h3').text()).toBe(name)
 })
 
-it('uses the bib in a restricted spotlight and retains elapsed time and status', async () => {
+it('uses the bib in a restricted spotlight and retains elapsed and crossing times', async () => {
   const screen = open()
   await advance(0)
   current.races[0]!.latest.unshift({ ...finish, key: 'fallback', name: '', official: true })
@@ -197,7 +202,7 @@ it('uses the bib in a restricted spotlight and retains elapsed time and status',
   expect(screen.get('.highlight h3').text()).toBe('Bib 0042')
   expect(screen.get('.highlight small').text()).toContain('Trail · Open')
   expect(screen.get('.finish-time').text()).toContain('01:02:03')
-  expect(screen.get('.finish-time').text()).toContain('Official')
+  expect(screen.get('.finish-time span').text()).toBe('12:00:00')
 })
 
 it('aborts on teardown and does not overlap requests', async () => {

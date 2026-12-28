@@ -46,7 +46,7 @@
             <h3 v-fit dir="auto">{{ runnerName(spotlight.finish) }}</h3>
             <div class="finish-time">
               <strong>{{ elapsed(spotlight.finish.elapsed) }}</strong>
-              <span>{{ result(spotlight.finish) }} · {{ clock(spotlight.finish.finish) }}</span>
+              <span>{{ clock(spotlight.finish.finish) }}</span>
             </div>
           </section>
           <section v-else-if="mode === 'overview'" key="overview" class="overview">
@@ -56,7 +56,6 @@
             <div class="completion">
               <div><small>Accepted finishes / starters</small><strong>{{ percentage }}%</strong></div>
               <div class="track"><i :style="{ width: percentage + '%' }"></i></div>
-              <p>{{ counts.official }} officially finished · Other counts provisional</p>
             </div>
             <div class="race-strip" v-if="focus">
               <div><small>Race</small><b>{{ focus.race.name }}</b></div>
@@ -76,21 +75,21 @@
               <strong v-fit>{{ f.bib }}</strong>
               <b v-fit class="finisher-name" dir="auto">{{ runnerName(f) }}</b>
               <div class="race-category" v-fit>{{ race }} · {{ f.category || 'Open' }}</div>
-              <div class="finish-result"><strong>{{ elapsed(f.elapsed) }}</strong><small>{{ result(f) }}</small></div>
+              <div class="finish-result"><strong>{{ elapsed(f.elapsed) }}</strong></div>
             </div>
             <div v-if="!competitors.length" class="empty">Waiting for accepted finishes</div>
           </section>
           <section v-else-if="mode === 'leaderboard'" key="leaderboard" class="results">
             <div class="line legend">
               <span>Bib</span><span>Runner</span><span>Rank / division</span>
-              <span>Checkpoint</span><span>Elapsed</span><span>Status</span>
+              <span>Checkpoint</span><span>Elapsed</span>
             </div>
             <div class="line competitor" v-for="f in leaders" :key="f.key">
               <strong>{{ f.bib }}</strong>
               <div class="identity"><b>{{ runnerName(f) }}</b></div>
               <span>{{ '#' + f.rank }}{{ f.division ? ' · ' + f.division : '' }}</span>
               <span v-fit>{{ 'checkpoint' in f ? f.checkpoint : 'Finish' }}</span>
-              <strong>{{ elapsed(f.elapsed) }}</strong><span>{{ result(f) }}</span>
+              <strong>{{ elapsed(f.elapsed) }}</strong>
             </div>
             <div v-if="!leaders.length" class="empty">Waiting for accepted crossings</div>
           </section>
@@ -201,7 +200,6 @@ const formatter = computed(() => new Intl.DateTimeFormat('en-GB', {
 }))
 function clock(at?: number | string | null) { return at ? formatter.value.format(new Date(at)) : '—' }
 function since(at?: string) { return at ? elapsed((now.value - Date.parse(at)) * 1000) : '—' }
-function result(f: Pick<Finish, 'official'>) { return f.official ? 'Official' : 'Provisional' }
 const races = computed(() => data.value?.races ?? [])
 const headerStart = computed(() => {
   const longest = races.value.reduce<TvRace | undefined>((best, race) =>
@@ -238,7 +236,7 @@ const percentage = computed(() => counts.value.started ? Math.round(counts.value
 const stats = computed(() => {
   const c = counts.value
   return [['Registered', c.registered], ['Checked in', c.checkedIn], ['Started', c.started], ['On course', c.onCourse],
-    ['Finishers', c.finished], ['DNS', c.dns], ['DNF', c.dnf], ['DQ', c.dq]]
+    ['Finishers', c.finished]]
 })
 const notice = computed(() => emergency.value ?? (spotlight.value ? undefined : important.value ??
   (mode.value === 'announcements' ? pick(active.value, visits.value.announcements) : undefined)))
@@ -246,7 +244,7 @@ const heading = computed(() => emergency.value ? 'Emergency' : spotlight.value ?
 const context = computed(() => {
   if (notice.value || spotlight.value) return ''
   if (mode.value === 'leaderboard' && board.value) return [board.value.race.name, board.value.division,
-    board.value.race.basis === 'Net' ? 'Net finish · Gun splits' : 'Gun times · Provisional order'].join(' / ')
+    board.value.race.basis === 'Net' ? 'Net finish · Gun splits' : 'Gun times'].join(' / ')
   if (mode.value === 'checkpoints' && station.value) return [station.value.race.name, station.value.start?.name].filter(Boolean).join(' / ')
   return races.value.length + (races.value.length === 1 ? ' race' : ' races')
 })
