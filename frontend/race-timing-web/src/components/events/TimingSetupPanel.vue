@@ -90,9 +90,10 @@
             <v-select v-model="waveId" :items="waveOptions" label="Gun declaration scope" />
             <p v-if="currentGun" class="mb-3">Current declaration · {{ formatEventTime(currentGun.gunAtUtc, zone) }} ({{ zone }})</p>
             <v-form @submit.prevent="declareGun">
-              <v-text-field v-model="gunDate" label="Actual gun time (ISO 8601, with offset)" placeholder="2026-11-24T06:00:00+08:00" />
+              <ScheduleInput :key="gunInputKey" v-model="gunDate" label="Actual gun time"
+                :zone="data.eventSchedule.timeZoneId" required @resolved="gunResolved = $event" />
               <v-text-field v-model="gunReason" label="Gun declaration reason" maxlength="300" />
-              <v-btn type="submit" color="primary" :disabled="busy || !gunDate || !gunReason.trim()">{{ currentGun ? 'Replace gun declaration' : 'Declare gun' }}</v-btn>
+              <v-btn type="submit" color="primary" :disabled="busy || !gunResolved || !gunDate || !gunReason.trim()">{{ currentGun ? 'Replace gun declaration' : 'Declare gun' }}</v-btn>
             </v-form>
             <v-divider class="my-4" />
             <v-form @submit.prevent="findLateRunner">
@@ -112,7 +113,8 @@
 </template>
 
 <script setup lang="ts">
-import { formatEventTime } from '../../services/eventTime'
+import ScheduleInput from './ScheduleInput.vue'
+import { formatEventTime, utcTimestamp } from '../../services/eventTime'
 import { computed, ref, watch } from 'vue'
 import { api } from '../../services/api'
 import { getApiError } from '../../services/events'
@@ -166,7 +168,18 @@ const waveOptions = computed(() => [{ title: 'Race (no wave)', value: '' },
 const currentGun = computed(() => data.value?.guns.find(x => x.raceId === raceId.value && x.waveId === (waveId.value || null)))
 
 watch(raceId, () => { armConfirmed.value = false; waveId.value = ''; lateRunner.value = undefined })
-watch([raceId, waveId], () => { gunDate.value = ''; gunReason.value = '' })
+const gunResolved = ref(false)
+const gunInputKey = ref(0)
+const initialGun = computed(() => currentGun.value?.gunAtUtc ??
+  data.value?.setups.find(setup => setup.raceId === raceId.value)?.scheduledGunUtc)
+
+watch([raceId, waveId, initialGun, () => currentGun.value?.id], () => {
+  gunDate.value = initialGun.value ? utcTimestamp(initialGun.value) : ''
+  gunReason.value = ''
+  gunResolved.value = false
+  // ScheduleInput initializes its local time and offset on mount.
+  gunInputKey.value++
+})
 watch(() => props.eventId, load, { immediate: true })
 
 async function refreshData() {
@@ -221,6 +234,7 @@ function arm() {
   return action(() => api.post(base.value + `/races/${raceId.value}/arm`, { resultsBasis: resultsBasis.value, cutoffBasis: cutoffBasis.value }))
 }
 function declareGun() {
+  if (!gunResolved.value || !gunReason.value.trim()) return
   const raw = gunDate.value.trim()
   if (!/(Z|[+-]\d{2}:\d{2})$/i.test(raw) || !Number.isFinite(Date.parse(raw))) {
     error.value = 'Enter an ISO 8601 date and time with Z or a UTC offset.'
@@ -230,7 +244,7 @@ function declareGun() {
     await api.post(base.value + `/races/${raceId.value}/gun-starts`, {
       waveId: waveId.value || null, gunAtUtc: raw, expectedDeclarationId: currentGun.value?.id ?? null, reason: gunReason.value.trim(),
     })
-    gunDate.value = ''; gunReason.value = ''
+    gunReason.value = ''
   })
 }
 function findLateRunner() {
