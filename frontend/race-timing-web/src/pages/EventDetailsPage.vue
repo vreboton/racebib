@@ -62,7 +62,7 @@
       <LiveTvPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
     </section>
     <section v-else id="configuration" role="tabpanel" aria-labelledby="configuration-tab">
-      <RaceConfigurationPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
+      <RaceConfigurationPanel :can-manage-timing="canEdit" :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />
     </section>
   </template>
   <v-snackbar v-model="success" color="success" timeout="2500">Event status updated.</v-snackbar>

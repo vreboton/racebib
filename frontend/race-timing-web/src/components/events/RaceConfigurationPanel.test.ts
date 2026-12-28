@@ -1,9 +1,14 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createVuetify } from 'vuetify'
+import { VBtn } from 'vuetify/components/VBtn'
+import { VTabs, VTab } from 'vuetify/components/VTabs'
+import { api } from '../../services/api'
 import RaceConfigurationPanel from './RaceConfigurationPanel.vue'
 import { loadConfiguration, saveConfiguration } from '../../services/raceConfiguration'
 import type { Configuration, Course } from '../../services/raceConfiguration'
 
+vi.mock('../../services/api', () => ({ api: { get: vi.fn() } }))
 vi.mock('../../services/raceConfiguration', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/raceConfiguration')>(),
   loadConfiguration: vi.fn(),
@@ -59,6 +64,248 @@ async function mountPanel() {
 describe('race configuration actions', () => {
   beforeEach(() => vi.resetAllMocks())
 
+  function setupData(name = 'Summit', saved = configuration()) {
+    const races = saved.races.filter(race => race.status === 'Active')
+    const eligible = saved.courses.filter(item => races.some(race => race.courseId === item.id))
+    return { data: {
+      locations: [{ id: 'station', code: 'S', name: 'Start' }],
+      courses: eligible.map(({ id, version }) => ({
+        id, name, version, occurrences: [{ id: name, sequence: 1, name }],
+      })),
+      assignments: [], mappings: [], setups: [], races, guns: [],
+    } }
+  }
+
+  async function mountTabs() {
+    const { 'v-btn': _button, ...panelStubs } = stubs
+    const wrapper = mount(RaceConfigurationPanel, {
+      attachTo: document.body,
+      props: { eventId: 'event-1', zone: 'UTC', canManageTiming: true },
+      global: {
+        plugins: [createVuetify({ components: { VTabs, VTab, VBtn } })],
+        stubs: { ...panelStubs, 'v-divider': true, 'v-progress-linear': true, ScheduleInput: true },
+      },
+    })
+    await flushPromises()
+    const [race, timing] = wrapper.findAll('[role="tab"]')
+    const switchTo = async (tab: typeof race) => {
+      await tab!.trigger('click')
+      await flushPromises()
+    }
+    const click = async (label: string) => {
+      await wrapper.findAll('button').find(b => b.text() === label)!.trigger('click')
+      await flushPromises()
+    }
+    const input = (label: string) => wrapper.get<HTMLInputElement>(`input[aria-label="${label}"]`)
+    return { wrapper, race: race!, timing: timing!, switchTo, click, input }
+  }
+
+  it('links panels, supports keyboard focus and keeps ordinary switches request-free after first load', async () => {
+    vi.mocked(loadConfiguration).mockResolvedValue(configuration())
+    vi.mocked(api.get).mockResolvedValue(setupData())
+    const { wrapper, race, timing, switchTo } = await mountTabs()
+    expect(wrapper.findAll('h3').map(h => h.text())).toEqual(['Courses', 'Course Checkpoints', 'Races', 'Review'])
+    expect(api.get).not.toHaveBeenCalled()
+    const panels = wrapper.findAll('[role="tabpanel"]')
+    expect(panels).toHaveLength(2)
+    for (const [i, tab] of [race, timing].entries()) {
+      expect(tab.attributes('aria-controls')).toBe(panels[i]!.attributes('id'))
+      expect(panels[i]!.attributes('aria-labelledby')).toBe(tab.attributes('id'))
+      expect(tab.attributes('aria-selected')).toBe(String(i === 0))
+      expect(panels[i]!.isVisible()).toBe(i === 0)
+    }
+    ;(race.element as HTMLElement).focus()
+    await race.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(timing.element)
+    await switchTo(timing)
+    expect(timing.attributes('aria-selected')).toBe('true')
+    expect(race.attributes('aria-selected')).toBe('false')
+    expect(panels[0]!.isVisible()).toBe(false)
+    expect(panels[1]!.isVisible()).toBe(true)
+    expect(wrapper.findAll('[title]').filter(el => el.isVisible()).map(el => el.attributes('title')))
+      .toEqual(['Physical checkpoints', 'Map course visits', 'Checkpoint operators'])
+    await switchTo(race)
+    await switchTo(timing)
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(saveConfiguration).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each(['Edit Course', 'Add Course', 'Delete Course', 'Edit Course Checkpoints'])(
+    'refreshes visits after %s without discarding physical checkpoint or operator drafts', async action => {
+      const unused = { ...course, status: 'Inactive' as const, canDelete: true, hasActiveRaces: false }
+      const initial = action === 'Add Course' ? [] : [action === 'Delete Course' ? unused : course]
+      const standalone = action === 'Add Course' || action === 'Delete Course'
+      const before = { ...configuration(), courses: initial, races: standalone ? [] : configuration().races }
+      const after = { ...before, courses: action === 'Delete Course' ? [] : [{ ...course, hasActiveRaces: !standalone }] }
+      vi.mocked(loadConfiguration).mockResolvedValueOnce(before).mockResolvedValue(after)
+      vi.mocked(api.get).mockResolvedValueOnce(setupData('Summit', before))
+        .mockResolvedValueOnce(setupData('Updated', after))
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const { wrapper, race, timing, switchTo, click, input } = await mountTabs()
+      await switchTo(timing)
+      await input('Checkpoint name').setValue('Hill')
+      await input('Checkpoint code').setValue('H1')
+      await input('Operator account email').setValue('draft@example.test')
+      if (!standalone) wrapper.get('details').element.setAttribute('open', '')
+      await switchTo(race)
+      await click(action)
+      if (action !== 'Delete Course') {
+        if (action !== 'Edit Course Checkpoints') {
+          await input('Name').setValue('Updated')
+          await input('Distance (km)').setValue('10')
+        }
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+      }
+      expect(saveConfiguration).toHaveBeenCalledOnce()
+      await switchTo(timing)
+      expect(api.get).toHaveBeenCalledTimes(2)
+      if (standalone) expect(wrapper.find('details').exists()).toBe(false)
+      else {
+        expect(wrapper.get('summary').text()).toContain('Updated')
+        expect(wrapper.get('details [label]').attributes('label')).toContain('Updated')
+        expect(wrapper.get('details').attributes('open')).toBeDefined()
+      }
+      expect(input('Checkpoint name').element.value).toBe('Hill')
+      expect(input('Checkpoint code').element.value).toBe('H1')
+      expect(input('Operator account email').element.value).toBe('draft@example.test')
+      wrapper.unmount()
+    })
+
+  it.each(['first race', 'last retirement', 'shared retirement', 'revision switch', 'rejected retirement'])(
+    'tracks active course eligibility after %s', async scenario => {
+      const before = configuration()
+      const race = before.races[0]!
+      const after = configuration()
+      let action = 'Retire Race'
+      if (scenario === 'first race') {
+        before.races = []
+        before.courses = [{ ...course, hasActiveRaces: false }]
+        action = 'Add Race'
+      } else if (scenario === 'revision switch') {
+        const revision = { ...course, id: 'newer', version: 2, hasActiveRaces: false }
+        before.courses.push(revision)
+        race.revisionIds = [revision.id]
+        after.courses = [{ ...course, hasActiveRaces: false }, { ...revision, hasActiveRaces: true }]
+        after.races[0]!.courseId = revision.id
+        action = 'Edit Race'
+      } else if (scenario === 'shared retirement') {
+        before.races.push({ ...race, id: 'other' })
+        after.races = [before.races[1]!]
+      } else if (scenario === 'last retirement') {
+        after.races = []
+        after.courses = [{ ...course, hasActiveRaces: false }]
+      } else {
+        vi.mocked(saveConfiguration).mockRejectedValueOnce(new Error('Rejected'))
+      }
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(loadConfiguration).mockResolvedValueOnce(before).mockResolvedValue(after)
+      vi.mocked(api.get).mockResolvedValueOnce(setupData('Summit', before))
+        .mockResolvedValueOnce(setupData('Summit', after))
+      const { wrapper, race: configTab, timing, switchTo, click, input } = await mountTabs()
+      await switchTo(timing)
+      expect(wrapper.findAll('summary')).toHaveLength(scenario === 'first race' ? 0 : 1)
+      await input('Checkpoint name').setValue('Hill')
+      await input('Operator account email').setValue('marshal@example.test')
+      if (scenario === 'shared retirement') wrapper.get('details').element.setAttribute('open', '')
+      await switchTo(configTab)
+      await click(action)
+      if (action !== 'Retire Race') {
+        if (action === 'Add Race') {
+          await input('Name').setValue(race.name)
+          wrapper.getComponent({ name: 'ScheduleInput' }).vm.$emit('update:modelValue', race.startAt)
+        } else {
+          wrapper.getComponent({ name: 'CourseSelect' }).vm.$emit('update:modelValue', 'newer')
+        }
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+        expect(vi.mocked(saveConfiguration).mock.calls[0]?.[3]).toMatchObject({ courseId: after.races[0]!.courseId })
+      }
+      expect(saveConfiguration).toHaveBeenCalledOnce()
+      await switchTo(timing)
+      expect(wrapper.findAll('summary')).toHaveLength(scenario === 'last retirement' ? 0 : 1)
+      if (scenario === 'first race') {
+        expect(wrapper.get('summary').text()).toContain('Summit')
+        expect(wrapper.get('details [label]').attributes('label')).toContain('Summit')
+      }
+      if (scenario === 'revision switch') expect(wrapper.get('summary').text()).toContain('revision 2')
+      if (scenario === 'shared retirement') expect(wrapper.get('details').attributes('open')).toBeDefined()
+      expect(input('Checkpoint name').element.value).toBe('Hill')
+      expect(input('Operator account email').element.value).toBe('marshal@example.test')
+      await switchTo(configTab)
+      await switchTo(timing)
+      expect(api.get).toHaveBeenCalledTimes(scenario === 'rejected retirement' ? 1 : 2)
+      wrapper.unmount()
+    })
+
+  it('keeps the loaded setup after a rejected course mutation', async () => {
+    vi.mocked(loadConfiguration).mockResolvedValue(configuration())
+    vi.mocked(api.get).mockResolvedValue(setupData())
+    vi.mocked(saveConfiguration).mockRejectedValueOnce(new Error('Rejected'))
+    const { wrapper, race, timing, switchTo, click } = await mountTabs()
+    await switchTo(timing)
+    await switchTo(race)
+    await click('Duplicate Course')
+    expect(saveConfiguration).toHaveBeenCalledOnce()
+    await switchTo(timing)
+    expect(api.get).toHaveBeenCalledOnce()
+    expect(wrapper.get('summary').text()).toContain('Summit')
+    wrapper.unmount()
+  })
+
+  it.each(['Duplicate Course', 'Edit Race'])('coalesces pending course refreshes with %s and clears a removed station', async action => {
+    vi.mocked(loadConfiguration).mockResolvedValue(configuration())
+    let finish!: (value: ReturnType<typeof setupData>) => void
+    const latest = setupData('Latest')
+    latest.data.locations = []
+    vi.mocked(api.get).mockResolvedValueOnce(setupData())
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(latest)
+    const { wrapper, race, timing, switchTo, click } = await mountTabs()
+    await switchTo(timing)
+    const station = () => wrapper.findAllComponents({ name: 'CourseSelect' })
+      .find(select => select.attributes('label') === 'Checkpoint')!
+    station().vm.$emit('update:modelValue', 'station')
+    await switchTo(race)
+    await click('Duplicate Course')
+    await switchTo(timing)
+    expect(station().attributes('modelvalue')).toBe('station')
+    await switchTo(race)
+    await click('Duplicate Course')
+    await click(action)
+    if (action === 'Edit Race') {
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+    }
+    expect(saveConfiguration).toHaveBeenCalledTimes(3)
+    await switchTo(timing)
+    expect(api.get).toHaveBeenCalledTimes(2)
+    finish(setupData('Obsolete'))
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('summary').text()).toContain('Latest')
+    expect(station().attributes('modelvalue')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('isolates late setup responses across events', async () => {
+    vi.mocked(loadConfiguration).mockResolvedValue(configuration())
+    let finish!: (value: ReturnType<typeof setupData>) => void
+    vi.mocked(api.get).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(setupData('Second'))
+    const { wrapper, race, timing, switchTo } = await mountTabs()
+    await switchTo(timing)
+    expect(api.get).toHaveBeenCalledOnce()
+    await wrapper.setProps({ eventId: 'event-2' })
+    expect(race.attributes('aria-selected')).toBe('true')
+    await switchTo(timing)
+    finish(setupData('Late'))
+    await flushPromises()
+    expect(api.get).toHaveBeenLastCalledWith('/events/event-2/timing/setup')
+    expect(wrapper.get('summary').text()).toContain('Second')
+    wrapper.unmount()
+  })
   it('ignores a delayed configuration response after switching events', async () => {
     let complete!: (value: Configuration) => void
     vi.mocked(loadConfiguration).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))

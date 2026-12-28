@@ -140,7 +140,7 @@ const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { 
 const tab = ref('overview')
 const summaryView = computed(() => tab.value === 'overview' || tab.value === 'stations' || tab.value === 'tracking' || tab.value === 'health')
 const views = [
-  { value: 'overview', title: 'Overview' }, { value: 'stations', title: 'Aid Stations' }, { value: 'tracking', title: 'Runner Tracking' }, { value: 'health', title: 'Timing Health' }, { value: 'setup', title: 'Timing Setup' },
+  { value: 'overview', title: 'Overview' }, { value: 'stations', title: 'Aid Stations' }, { value: 'tracking', title: 'Runner Tracking' }, { value: 'health', title: 'Timing Health' }, { value: 'setup', title: 'Timing Control' },
   { value: 'exceptions', title: 'Timing Exceptions' }, { value: 'runners', title: 'Runner Results' },
   { value: 'audit', title: 'Audit History' },
 ]

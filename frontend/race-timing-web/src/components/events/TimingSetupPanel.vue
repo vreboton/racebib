@@ -1,10 +1,10 @@
 <template>
   <section class="mt-4">
-    <h3 class="text-h6 mb-3">Timing setup</h3>
+    <h3 v-if="!checkpointsOnly" class="text-h6 mb-3">Timing Control</h3>
     <v-alert v-if="error" type="error" class="mb-3">{{ error }}</v-alert>
     <v-progress-linear v-if="busy" indeterminate aria-label="Loading timing setup" />
     <v-btn variant="text" :disabled="busy" @click="load">Reload setup</v-btn>
-    <template v-if="data">
+    <template v-if="data && checkpointsOnly">
       <v-card variant="outlined" class="my-3" title="Physical checkpoints">
         <v-card-text>
           <p v-if="!data.locations.length">Create a location for each timing station.</p>
@@ -53,6 +53,8 @@
           </div>
         </v-card-text>
       </v-card>
+    </template>
+    <template v-else-if="data">
       <v-card v-for="setup in data.setups" :key="setup.raceId" variant="outlined" class="my-3"
         :title="raceName(setup.raceId)">
         <v-card-text>
@@ -133,7 +135,7 @@ interface Setup {
 }
 interface LateRunner { id: string; bibNumber: string; firstName: string; lastName: string }
 
-const props = withDefaults(defineProps<{ eventId: string; zone?: string }>(), { zone: 'UTC' })
+const props = withDefaults(defineProps<{ eventId: string; zone?: string; checkpointsOnly?: boolean; setupRevision?: number }>(), { zone: 'UTC' })
 const base = computed(() => `/events/${props.eventId}/timing`)
 const data = ref<Setup>()
 const busy = ref(false)
@@ -180,10 +182,26 @@ watch([raceId, waveId, initialGun, () => currentGun.value?.id], () => {
   // ScheduleInput initializes its local time and offset on mount.
   gunInputKey.value++
 })
+// A save can finish while a timing request is running. Coalesce pending revisions.
+let requestedRevision: number | undefined
 watch(() => props.eventId, load, { immediate: true })
+watch([() => props.setupRevision, busy], ([revision, loading]) => {
+  if (!loading && revision !== requestedRevision) void load()
+})
 
 async function refreshData() {
-  data.value = (await api.get<Setup>(base.value + '/setup')).data
+  const url = base.value
+  requestedRevision = props.setupRevision
+  const next = (await api.get<Setup>(url + '/setup')).data
+  if (url !== base.value || requestedRevision !== props.setupRevision) return
+  data.value = next
+  if (checkpoint.value && !next.locations.some(location => location.id === checkpoint.value))
+    checkpoint.value = undefined
+  const draft = offlineAssignment.value
+  if (draft) {
+    offlineAssignment.value = next.assignments.find(item =>
+      item.checkpointId === draft.checkpointId && item.userId === draft.userId && item.generation === draft.generation)
+  }
 }
 async function action(run: () => Promise<unknown>, reload = true) {
   if (busy.value) return

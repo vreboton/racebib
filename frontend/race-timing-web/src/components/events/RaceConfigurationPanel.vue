@@ -1,7 +1,12 @@
 <template>
   <v-card border flat rounded="lg" class="mt-5" :loading="busy">
-    <v-card-title>Race Configuration</v-card-title>
-    <v-card-text>
+    <v-tabs v-if="canManageTiming" v-model="tab" color="primary" aria-label="Configuration sections">
+      <v-tab :id="`${prefix}-race-tab`" :aria-controls="`${prefix}-race-panel`" value="race" class="px-2">Race Configuration</v-tab>
+      <v-tab :id="`${prefix}-timing-tab`" :aria-controls="`${prefix}-timing-panel`" value="timing" class="px-2">Timing Setup</v-tab>
+    </v-tabs>
+    <v-card-title v-else>Race Configuration</v-card-title>
+    <v-card-text :id="`${prefix}-race-panel`" :role="canManageTiming ? 'tabpanel' : undefined"
+      :aria-labelledby="canManageTiming ? `${prefix}-race-tab` : undefined" v-show="!canManageTiming || tab === 'race'">
       <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}
         <v-btn variant="text" :disabled="busy" @click="reload">Reload</v-btn>
       </v-alert>
@@ -136,6 +141,13 @@
         </section>
       </template>
     </v-card-text>
+    <v-card-text :id="`${prefix}-timing-panel`" role="tabpanel" :aria-labelledby="`${prefix}-timing-tab`"
+      v-if="canManageTiming" v-show="tab === 'timing'">
+      <KeepAlive :key="eventId">
+        <TimingSetupPanel v-if="tab === 'timing'" checkpoints-only :setup-revision="setupRevision"
+          :event-id="eventId" :zone="props.zone" />
+      </KeepAlive>
+    </v-card-text>
   </v-card>
 
   <v-dialog :model-value="Boolean(editor)" :persistent="busy" max-width="760" @update:model-value="editor = undefined">
@@ -210,15 +222,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { getApiError } from '../../services/events'
 import { loadConfiguration, saveConfiguration } from '../../services/raceConfiguration'
 import { localTime, scheduleOptions } from '../../services/eventTime'
 import type { Checkpoint, Configuration, Course, Race, Wave } from '../../services/raceConfiguration'
 import { durationInput, durationSeconds, formatCutoff } from '../../services/cutoff'
 import ScheduleInput from './ScheduleInput.vue'
+import TimingSetupPanel from './TimingSetupPanel.vue'
 
-const props = defineProps<{ eventId: string; zone: string }>()
+const props = defineProps<{ eventId: string; zone: string; canManageTiming?: boolean }>()
+const tab = ref('race')
+const prefix = useId()
+const setupRevision = ref(0)
 const configuration = ref<Configuration>()
 const zone = computed(() => configuration.value?.timeZoneId ?? props.zone)
 const busy = ref(false)
@@ -252,6 +268,8 @@ const courseById = computed(() => new Map(configuration.value?.courses.map(cours
 let eventVersion = 0
 watch(() => props.eventId, () => {
   eventVersion++
+  tab.value = 'race'
+  setupRevision.value = 0
   configuration.value = undefined
   void reload()
 }, { immediate: true })
@@ -302,6 +320,8 @@ async function mutate(path: string, method: 'post' | 'put' | 'patch' | 'delete',
   try {
     const result = await saveConfiguration<{ id?: string } | undefined>(props.eventId, path, method, payload)
     if (version !== eventVersion) return
+    // Timing setup includes race waves and only courses with an active race.
+    if (/^(courses|races)(\/|$)/.test(path)) setupRevision.value++
     await reload()
     if (version === eventVersion && result?.id && !error.value) onSaved?.(result.id)
   } catch (failure) {
