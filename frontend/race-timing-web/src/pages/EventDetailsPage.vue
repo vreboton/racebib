@@ -56,7 +56,7 @@
       <RegistrationPanel :key="`${event.id}:${event.status}`" :registration-open="event.status === 'RegistrationOpen'" :event-id="event.id" :organizer-id="event.organizerId" :zone="event.timeZoneId" />
     </section>
     <section v-else-if="managementTab === 'race-control'" id="race-control" role="tabpanel" aria-labelledby="race-control-tab">
-      <RaceControlPanel :key="`${event.id}:${auth.user?.id ?? ''}`" :event-id="event.id" :zone="event.timeZoneId" />
+      <RaceControlPanel :status="event.status" :slug="event.slug" :key="`${event.id}:${auth.user?.id ?? ''}`" :event-id="event.id" :zone="event.timeZoneId" />
     </section>
     <section v-else-if="managementTab === 'live-tv' && canTv" id="live-tv" role="tabpanel" aria-labelledby="live-tv-tab">
       <LiveTvPanel :key="event.id" :event-id="event.id" :zone="event.timeZoneId" />

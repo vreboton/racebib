@@ -252,7 +252,7 @@ public sealed partial class TimingController
         var decisions = OfficialDecisions(eventId);
         var latestDecisions = await decisions.Where(d => ids.Contains(d.RaceId) &&
             !decisions.Any(next => next.RegistrationId == d.RegistrationId && next.Revision > d.Revision))
-            .Select(d => new { d.RegistrationId, d.Classification, d.EvidenceFingerprint })
+            .Select(d => new { d.RegistrationId, d.Classification, d.PenaltySeconds, d.EvidenceFingerprint })
             .ToDictionaryAsync(d => d.RegistrationId, ct);
         var conflicts = (await BibConflicts(eventId).Select(x => x.RegistrationId).ToListAsync(ct)).ToHashSet();
         var entries = await (from roster in db.Set<TimingRosterEntry>().AsNoTracking()
@@ -318,7 +318,8 @@ public sealed partial class TimingController
                     var f = t.ProvisionalFinish!;
                     var key = DisplayKey(t.RegistrationId);
                     return new { t.RegistrationId, Eligible = TvRanking.Eligible(x.Progress), Finish = new TvFinish(key, x.Bib, x.FinishName, x.Category, x.Gender, f.CrossingAtUtc,
-                        f.ResultsElapsedMicroseconds, x.Progress.Classification == OfficialClassification.Finished &&
+                        OfficialTimingPolicy.OfficialElapsed(f.ResultsElapsedMicroseconds, latestDecisions.GetValueOrDefault(t.RegistrationId)?.PenaltySeconds ?? 0),
+                        x.Progress.Classification == OfficialClassification.Finished &&
                             latestDecisions[t.RegistrationId].EvidenceFingerprint == OfficialTimingPolicy.Fingerprint(t, false)) };
                 }).ToArray();
             var finishes = candidates.Select(x => x.Finish).ToArray();

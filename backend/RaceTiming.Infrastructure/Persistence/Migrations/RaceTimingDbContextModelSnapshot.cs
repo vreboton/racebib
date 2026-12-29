@@ -588,6 +588,11 @@ namespace RaceTiming.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("RaceTiming.Domain.Entities.OfficialRunnerDecision", b =>
                 {
+                    b.Property<int>("PenaltySeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<Guid>("EventId")
                         .HasColumnType("char(36)");
 

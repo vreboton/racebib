@@ -32,7 +32,18 @@ interface Visit {
   observationId: string | null; gunElapsedMicroseconds: number | null; netElapsedMicroseconds: number | null
   segmentMicroseconds: number | null; flags: string[]; cutoff: Cutoff | null
 }
+export interface ResultSnapshot extends Page<RunnerRow> {
+  eventId: string
+  raceId: string | null
+  races: { raceId: string; name: string }[]
+  status: string
+  validated: boolean
+}
 export interface RunnerRow {
+  awaitingRoster?: boolean
+  raceId: string; raceName: string; runnerName: string; gender: string | null; ageGroup: string | null; team: string | null
+  overallRank: number | null; genderRank: number | null; ageGroupRank: number | null
+  penaltySeconds: number; recorded: number | null; official: number | null
   classification: string; revision: number; needsReview: boolean; bibConflict: boolean; warnings: string[]
   timing: {
     cutoffBasis?: string; officialGunAtUtc?: string | null; individualStartAtUtc?: string | null
@@ -56,14 +67,16 @@ export const raceControlApi = {
   overview: (id: string) => api.get<Overview>(control(id)),
   exceptions: (id: string, kind: string, offset: number, limit: number) =>
     api.get<Page<EvidenceRow>>(control(id) + '/exceptions', { params: { kind, offset, limit } }),
+  results: (id: string, raceId?: string) =>
+    api.get<ResultSnapshot>(control(id) + '/runners', { params: { raceId } }),
   runners: (id: string, race: string, offset: number, limit: number) =>
-    api.get<Page<RunnerRow>>(runnerPath(id, race), { params: { offset, limit } }),
+    api.get<Page<RunnerRow> & { validated: boolean; status: string }>(runnerPath(id, race), { params: { offset, limit } }),
   audit: (id: string, kind: string, offset: number, limit: number) =>
     api.get<Page<EvidenceRow>>(control(id) + '/audit', { params: { kind, offset, limit } }),
   resolution: (id: string, observation: string) =>
     api.get<Resolution>(control(id) + `/observations/${observation}/resolution`),
   resolve: (id: string, observation: string, occurrenceId: string | null, expectedRevision: number, reason: string) =>
     api.post(base(id) + `/observations/${observation}/resolve`, { occurrenceId, expectedRevision, reason }),
-  classify: (id: string, race: string, registration: string, classification: number, expectedRevision: number, reason: string) =>
-    api.post(runnerPath(id, race) + `/${registration}/classification`, { classification, expectedRevision, reason }),
+  classify: (id: string, race: string, registration: string, classification: number, expectedRevision: number, reason: string, penaltySeconds?: number) =>
+    api.post(runnerPath(id, race) + `/${registration}/classification`, { classification, expectedRevision, reason, penaltySeconds }),
 }

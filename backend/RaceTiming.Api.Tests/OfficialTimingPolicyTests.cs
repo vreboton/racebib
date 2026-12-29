@@ -7,6 +7,33 @@ namespace RaceTiming.Api.Tests;
 public sealed class OfficialTimingPolicyTests
 {
     [Fact]
+    public void OfficialTimeUsesCumulativeSecondsAndNeverInventsAFinish()
+    {
+        Assert.Null(OfficialTimingPolicy.OfficialElapsed(null, 90));
+        Assert.Null(OfficialTimingPolicy.OfficialElapsed(-1, 90));
+        Assert.Equal(90_001_000_001L, OfficialTimingPolicy.OfficialElapsed(90_000_000_001L, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OfficialTimingPolicy.OfficialElapsed(0, -1));
+        Assert.Throws<OverflowException>(() => OfficialTimingPolicy.OfficialElapsed(long.MaxValue, 1));
+    }
+
+    [Theory]
+    [InlineData(0, 1, 2)]
+    [InlineData(1, 1, 1)]
+    [InlineData(2, 3, 1)]
+    public void DivisionPlacesRespectTiesAndReplacement(int seconds, int first, int second)
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var places = OfficialTimingPolicy.Places([
+            (a, OfficialTimingPolicy.OfficialElapsed(0, seconds)!.Value, "F"),
+            (b, 1000000, "f"), (Guid.NewGuid(), 1000000, "F"),
+            (Guid.NewGuid(), 0, "M"), (Guid.NewGuid(), 0, null)]);
+        Assert.Equal(4, places.Count);
+        Assert.Equal(first, places[a]);
+        Assert.Equal(second, places[b]);
+    }
+
+    [Fact]
     public void FinishedRequiresUsableFinishAndReconciledBib()
     {
         var timing = Result(null);

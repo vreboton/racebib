@@ -73,6 +73,7 @@ internal static class TimingModel
 
 
         var official = model.Entity<OfficialRunnerDecision>().ToTable("OfficialRunnerDecisions");
+        official.Property(x => x.PenaltySeconds).HasDefaultValue(0);
         official.HasKey(x => new { x.EventId, x.RegistrationId, x.Revision });
         official.HasIndex(x => new { x.EventId, x.DecidedAtUtc });
         official.Property(x => x.Reason).HasMaxLength(300);

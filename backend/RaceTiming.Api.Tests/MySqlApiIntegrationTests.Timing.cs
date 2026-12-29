@@ -816,6 +816,61 @@ public sealed partial class MySqlApiIntegrationTests
 
     [MySqlIntegrationFact]
     [Trait("Category", "MySqlIntegration")]
+    public async Task ConfiguredResultsIncludeEligibleRegistrationsBeforeArming()
+    {
+        await using var data = new MySqlTestData(Services);
+        var director = await data.CreateAccountAsync();
+        var organizer = await data.CreateOrganizerAsync(director, OrganizerRole.RaceDirector);
+        var eventId = await data.CreateEventAsync(organizer);
+        var other = await data.CreateEventAsync(organizer);
+        using var manager = await CheckInClient(director);
+        var first = await SeedRegistrationRace(manager, eventId);
+        var foreign = await SeedRegistrationRace(manager, other);
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RaceTimingDbContext>();
+        var item = await db.Events.SingleAsync(x => x.Id == eventId);
+        var race = await db.Races.SingleAsync(x => x.Id == first);
+        Race Additional(string name) => new()
+        {
+            Name = name, EventId = eventId, CourseId = race.CourseId, DistanceKm = race.DistanceKm,
+            StartAtUtc = race.StartAtUtc
+        };
+        var second = Additional("Other distance");
+        var empty = Additional("Empty");
+        db.AddRange(second, empty);
+        db.AddRange(BulkRunner(eventId, organizer, first, "First", 1, RegistrationStatus.Confirmed, "001"),
+            BulkRunner(eventId, organizer, second.Id, "Second", 2, RegistrationStatus.Confirmed, "002"),
+            BulkRunner(eventId, organizer, first, "Cancelled", 3, RegistrationStatus.Cancelled, "003"),
+            BulkRunner(other, organizer, foreign, "Outside", 4, RegistrationStatus.Confirmed, "004"));
+        item.Status = EventStatus.Ready;
+        await db.SaveChangesAsync();
+        var path = $"/api/v1/events/{eventId}/timing/control/runners";
+        var all = await manager.GetFromJsonAsync<JsonElement>(path);
+        Assert.Equal("Ready", all.GetProperty("status").GetString());
+        Assert.Equal(3, all.GetProperty("races").GetArrayLength());
+        Assert.Equal(2, all.GetProperty("total").GetInt32());
+        foreach (var row in all.GetProperty("items").EnumerateArray())
+        {
+            Assert.True(row.GetProperty("awaitingRoster").GetBoolean());
+            Assert.Equal("Pending", row.GetProperty("classification").GetString());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("official").ValueKind);
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("overallRank").ValueKind);
+        }
+        using var wrongRace = await manager.GetAsync(path + $"?raceId={foreign}");
+        Assert.Equal(HttpStatusCode.NotFound, wrongRace.StatusCode);
+        item.Status = EventStatus.Completed;
+        await db.SaveChangesAsync();
+        var selected = await manager.GetFromJsonAsync<JsonElement>(path + $"?raceId={second.Id}");
+        Assert.False(selected.GetProperty("validated").GetBoolean());
+        Assert.Equal("002", Assert.Single(selected.GetProperty("items").EnumerateArray())
+            .GetProperty("timing").GetProperty("bibNumber").GetString());
+        var noRows = await manager.GetFromJsonAsync<JsonElement>(path + $"?raceId={empty.Id}");
+        Assert.False(noRows.GetProperty("validated").GetBoolean());
+        Assert.Equal(0, noRows.GetProperty("total").GetInt32());
+    }
+
+    [MySqlIntegrationFact]
+    [Trait("Category", "MySqlIntegration")]
     public async Task TimingResultsUseScopedSnapshotsAndRecalculateFromCurrentEvidence()
     {
         await using var data = new MySqlTestData(Services);
@@ -880,6 +935,22 @@ public sealed partial class MySqlApiIntegrationTests
             Assert.Equal(HttpStatusCode.Forbidden, operatorDenied.StatusCode);
             using var outsideDenied = await outsider.GetAsync(path + "/control/exceptions");
             Assert.Equal(HttpStatusCode.Forbidden, outsideDenied.StatusCode);
+            foreach (var deniedClient in new[] { station, outsider })
+            {
+                using var forbiddenGrid = await deniedClient.GetAsync(control + "?grid=true");
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenGrid.StatusCode);
+                using var forbiddenEdit = await deniedClient.PostAsJsonAsync(classify,
+                    new { classification = OfficialClassification.Dnf, expectedRevision = 0, penaltySeconds = 60, reason = "Denied" });
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenEdit.StatusCode);
+            }
+            using var foreignGrid = await manager.GetAsync($"/api/v1/events/{otherEventId}/timing/control/races/{raceId}/runners?grid=true");
+            Assert.Equal(HttpStatusCode.NotFound, foreignGrid.StatusCode);
+            using var foreignEdit = await manager.PostAsJsonAsync($"/api/v1/events/{otherEventId}/timing/control/races/{raceId}/runners/{runner.Id}/classification",
+                new { classification = OfficialClassification.Dnf, expectedRevision = 0, penaltySeconds = 60, reason = "Wrong race" });
+            Assert.Equal(HttpStatusCode.NotFound, foreignEdit.StatusCode);
+            using var missingReason = await manager.PostAsJsonAsync(classify,
+                new { classification = OfficialClassification.Pending, expectedRevision = 0, penaltySeconds = 60, reason = " " });
+            Assert.Equal(HttpStatusCode.BadRequest, missingReason.StatusCode);
             using var wrongClassify = await manager.PostAsJsonAsync($"/api/v1/events/{otherEventId}/timing/control/races/{raceId}/runners/{runner.Id}/classification",
                 new { classification = OfficialClassification.Dnf, expectedRevision = 0, reason = "Wrong event" });
             Assert.Equal(HttpStatusCode.NotFound, wrongClassify.StatusCode);
@@ -1021,6 +1092,9 @@ public sealed partial class MySqlApiIntegrationTests
                     Assert.Equal(expected, row.GetProperty("updates")[0].GetProperty("finish").GetProperty("name").GetString());
                 }
             }
+            async Task<JsonElement> GridRunner() =>
+                (await manager.GetFromJsonAsync<JsonElement>(control + "?grid=true")).GetProperty("items")[0];
+            Assert.Equal(0, (await GridRunner()).GetProperty("penaltySeconds").GetInt32());
             using var reversed = await manager.PostAsJsonAsync(classify,
                 new { classification = OfficialClassification.Pending, expectedRevision = 1, reason = "Reopen for review" });
             Assert.Equal(HttpStatusCode.Created, reversed.StatusCode);
@@ -1029,6 +1103,33 @@ public sealed partial class MySqlApiIntegrationTests
             var reversal = auditPage.GetProperty("items")[0];
             Assert.Equal("Finished", reversal.GetProperty("previousClassification").GetString());
             Assert.Equal("Pending", reversal.GetProperty("classification").GetString());
+            foreach (var invalid in new object[] { -1, 0.2, "1", "bad", 2147483648L })
+            {
+                using var rejected = await manager.PostAsJsonAsync(classify,
+                    new { classification = OfficialClassification.Dnf, expectedRevision = 2, reason = "Invalid", penaltySeconds = invalid });
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            }
+            var original = await GridRunner();
+            var resultRevision = 2;
+            var previous = 0;
+            foreach (var seconds in new int?[] { 90000, 75, null, 0 })
+            {
+                using var change = await manager.PostAsJsonAsync(classify,
+                    new { classification = OfficialClassification.Dnf, expectedRevision = resultRevision++, reason = "Synthetic adjustment", penaltySeconds = seconds });
+                Assert.Equal(HttpStatusCode.Created, change.StatusCode);
+                var updated = await GridRunner();
+                Assert.Equal(seconds ?? previous, updated.GetProperty("penaltySeconds").GetInt32());
+                Assert.Equal("Dnf", updated.GetProperty("classification").GetString());
+                Assert.Equal(JsonValueKind.Null, updated.GetProperty("overallRank").ValueKind);
+                Assert.Equal(original.GetProperty("timing").GetRawText(), updated.GetProperty("timing").GetRawText());
+                var log = (await manager.GetFromJsonAsync<JsonElement>(path + "/control/audit?limit=1")).GetProperty("items")[0];
+                Assert.Equal(previous, log.GetProperty("previousPenaltySeconds").GetInt32());
+                previous = seconds ?? previous;
+                Assert.Equal(previous, log.GetProperty("penaltySeconds").GetInt32());
+                Assert.Equal("Synthetic adjustment", log.GetProperty("reason").GetString());
+                Assert.False(string.IsNullOrWhiteSpace(log.GetProperty("actorUserId").GetString()));
+                Assert.True(log.TryGetProperty("decidedAtUtc", out _));
+            }
         }
         finally
         {
