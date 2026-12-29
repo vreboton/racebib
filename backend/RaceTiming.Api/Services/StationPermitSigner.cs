@@ -18,6 +18,8 @@ public sealed class StationPermitSigner
         var required = configuration.GetValue<bool>("OfflineStationPermits:Required");
         var path = configuration["OfflineStationPermits:SigningKeyFile"];
         var inline = configuration["OfflineStationPermits:SigningKeyPem"];
+        var expectedFingerprint = configuration["OfflineStationPermits:ExpectedKeySha256"];
+        var configuredFingerprint = !string.IsNullOrEmpty(expectedFingerprint);
         if (!string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(inline))
             throw new InvalidOperationException("Configure only one offline permit signing key source.");
 
@@ -27,7 +29,7 @@ public sealed class StationPermitSigner
             {
                 key = File.ReadAllText(path);
             }
-            catch (FileNotFoundException) when (!required)
+            catch (FileNotFoundException) when (!required && !configuredFingerprint)
             {
                 return;
             }
@@ -40,7 +42,7 @@ public sealed class StationPermitSigner
         {
             key = inline;
         }
-        else if (required)
+        else if (required || configuredFingerprint)
         {
             throw new InvalidOperationException("Offline permit signing requires a configured key.");
         }
@@ -61,6 +63,18 @@ public sealed class StationPermitSigner
         catch (Exception error) when (error is CryptographicException or ArgumentException)
         {
             throw new InvalidOperationException("Offline permits require a valid P-256 private signing key.");
+        }
+
+        // Compare the actual loaded key with the canonical DER SPKI hash from the approved PWA release.
+        if (required || !string.IsNullOrWhiteSpace(path) || configuredFingerprint)
+        {
+            if (expectedFingerprint is not { Length: 64 } ||
+                expectedFingerprint.Any(character => character is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+                throw new InvalidOperationException("Offline permit signing requires a valid approved public-key fingerprint.");
+
+            var actualFingerprint = Convert.ToHexString(SHA256.HashData(signer.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
+            if (!string.Equals(actualFingerprint, expectedFingerprint, StringComparison.Ordinal))
+                throw new InvalidOperationException("The offline permit signer does not match the approved PWA fingerprint.");
         }
     }
 
