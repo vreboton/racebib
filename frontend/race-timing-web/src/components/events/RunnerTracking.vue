@@ -83,7 +83,7 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { useRaceSnapshot } from '../../composables/useRaceOperations'
-import { runnerCutoff } from '../../services/cutoff'
+import { measuredDuration, runnerCutoff } from '../../services/cutoff'
 import { formatEventTime } from '../../services/eventTime'
 import { runnerOperationsApi, type RunnerProgress, type RunnerVisit, type RunnerPage } from '../../services/raceOperations'
 import { useAuthStore } from '../../stores/auth'
@@ -159,9 +159,7 @@ const failureText = computed(() => failure.value === 'denied' ? 'You do not have
 function status(value: string) { return ['Dns', 'Dnf', 'Dq'].includes(value) ? value.toUpperCase() : value }
 function time(value?: string | null) { return value ? formatEventTime(value, props.zone, 'second') : 'Unavailable' }
 function elapsed(value?: number | null) {
-  if (value == null || value < 0) return 'Unavailable'
-  const seconds = Math.floor(value / 1_000_000)
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(x => String(x).padStart(2, '0')).join(':')
+  return measuredDuration(value) || 'Unavailable'
 }
 function visit(value?: RunnerVisit | null) { return value ? `Visit ${value.sequence} · ${value.name}` : 'Unavailable' }
 function inferred(runner: RunnerProgress, eventStatus: string) {

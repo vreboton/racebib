@@ -155,7 +155,7 @@
           <template v-if="selectedRunner">
             <p class="mb-3">Bib {{ selectedRunner.timing.bibNumber }} · Current {{ label(selectedRunner.classification) }}</p>
             <p>{{ selectedRunner.runnerName }} · {{ selectedRunner.raceName }}</p>
-            <p>Recorded elapsed time · {{ duration(selectedRunner.recorded) || '—' }}</p>
+            <p>Recorded elapsed time · {{ measuredDuration(selectedRunner.recorded) || '—' }}</p>
             <fieldset class="border-0 my-3">
               <legend>Time penalty</legend>
               <div class="penalty-fields mt-2">
@@ -183,7 +183,7 @@
 </template>
 
 <script setup lang="ts">
-import { runnerCutoff } from '../../services/cutoff'
+import { measuredDuration, runnerCutoff } from '../../services/cutoff'
 import { formatEventTime } from '../../services/eventTime'
 import type { CaptureDiagnostic } from '../../services/raceControl'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -420,7 +420,7 @@ function label(value: string) {
 }
 
 function elapsed(value?: number | null) {
-  return value == null ? 'Unavailable' : `${(value / 1_000_000).toFixed(6)} s`
+  return measuredDuration(value) || 'Unavailable'
 }
 
 function warnings(row: RunnerRow) {
@@ -454,7 +454,7 @@ const filterOptions = [{ title: 'All classifications', value: '' },
 const parts = ref(['0', '0', '0'])
 const seconds = computed(() => penalty(parts.value))
 const preview = computed(() => selectedRunner.value?.recorded == null || seconds.value == null
-  ? '' : duration(selectedRunner.value.recorded + seconds.value * 1e6))
+  ? '' : measuredDuration(selectedRunner.value.recorded + seconds.value * 1e6))
 const resolutionChoices = computed(() => [
   { title: 'Invalidate observation', value: 'invalidate' },
   ...(resolution.value?.choices ?? []).map(choice => ({

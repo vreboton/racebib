@@ -134,7 +134,7 @@ it('shows seconds and keeps the full UTC timestamp on a runner split', async () 
         readiness: { missingOfficialGun: false, missingIndividualStart: false, missingMandatoryOccurrences: [] },
         visits: [{
           occurrenceId: 'visit', sequence: 1, name: 'Checkpoint', crossingAtUtc: instant, observationId: 'o',
-          gunElapsedMicroseconds: 60000000, netElapsedMicroseconds: null, segmentMicroseconds: null,
+          gunElapsedMicroseconds: 90061123456, netElapsedMicroseconds: 86400000000, segmentMicroseconds: 1234567,
           flags: [], cutoff: null,
         }],
       },
@@ -150,6 +150,9 @@ it('shows seconds and keeps the full UTC timestamp on a runner split', async () 
   expect(wrapper.text()).toContain('Alex Test')
   expect(wrapper.text()).toContain('21KM')
   expect(wrapper.text()).toContain('01:00:01')
+  expect(wrapper.text()).toContain('1d 01:01:01.123')
+  expect(wrapper.text()).toContain('24:00:00.000')
+  expect(wrapper.text()).toContain('00:00:01.234')
   await wrapper.get('button[aria-label*="30-009"]').trigger('click')
   expect(wrapper.text()).toContain('Current Pending')
   const crossing = wrapper.get('time')

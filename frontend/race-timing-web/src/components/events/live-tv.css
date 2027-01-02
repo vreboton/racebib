@@ -96,6 +96,7 @@ small,.legend,.status { display:block; font-size:1.18cqw; letter-spacing:.095em;
   .hero.emergency p { font-size:8cqh }
 }
 .finishers .line { grid-template-columns: 14fr 44fr 24fr 18fr }
+.finishers .finish-result strong { font-size:inherit }
 .finishers .line>:last-child { text-align:right }
 .finishers .competitor { min-height:0 }
 .finishers .competitor>:not(.finish-result),.highlight h3,.highlight small {

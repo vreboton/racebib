@@ -453,9 +453,18 @@ export function startCheckpoint() {
     panel.hidden = single
     line.hidden = !single
     const prefix = online ? '' : 'Cached · '
-    if (single) line.textContent = prefix + 'Cutoff · ' + rows[0]
-    else el('cutoff-summary').textContent = prefix + 'Checkpoint cutoffs (' + rows.length + ')'
-    el('cutoff-list').textContent = single ? '' : rows.join('\n')
+    if (!single) el('cutoff-summary').textContent = prefix + 'Checkpoint cutoffs (' + rows.length + ')'
+    const target = single ? line : el('cutoff-list')
+    if (single) target.append(prefix + 'Cutoff · ')
+    rows.forEach((row, index) => {
+      if (index) target.append('\n')
+      const duration = /\((?:\d+d )?\d{2}:\d{2}:\d{2}\)$/.exec(row)
+      if (!duration) return target.append(row)
+      const span = document.createElement('span')
+      span.className = 'cutoff-duration'
+      span.textContent = duration[0]
+      target.append(row.slice(0, duration.index), span)
+    })
   }
 
   function updateStatus() {

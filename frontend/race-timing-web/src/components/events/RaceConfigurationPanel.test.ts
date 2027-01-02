@@ -600,7 +600,7 @@ describe('race configuration actions', () => {
     data.races[0]!.cutoffDurationSeconds = 108061
     vi.mocked(loadConfiguration).mockResolvedValue(data)
     const { wrapper, button } = await mountPanel()
-    expect(wrapper.text()).toContain('2026-11-22 00:01 (30hrs 1min 1sec)')
+    expect(wrapper.text()).toContain('2026-11-22 00:01 (1d 06:01:01)')
     await button('Edit Race')!.trigger('click')
     const input = wrapper.get<HTMLInputElement>('input[aria-label="Cutoff duration (HH:MM:SS)"]')
     expect(input.element.value).toBe('30:01:01')

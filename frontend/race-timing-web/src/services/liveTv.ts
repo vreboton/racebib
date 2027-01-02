@@ -1,3 +1,4 @@
+import { clockDuration } from './cutoff'
 import axios from 'axios'
 
 export const labels = {
@@ -62,9 +63,7 @@ export async function readScreen(id: string, publicView: boolean, token: string 
 export function modes(s: TvSettings) { return s.order.filter(m => s.enabled.includes(m)) }
 export function elapsed(us: number | null) {
   if (us == null || us < 0) return '—'
-  const seconds = Math.floor(us / 1000000)
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(n => String(n).padStart(2, '0')).join(':')
+  return clockDuration(Math.floor(us / 1e6))
 }
 export function activeMessages(messages: Message[], now: number) {
   return messages.filter(m => !m.expiresUtc || Date.parse(m.expiresUtc) > now)

@@ -54,15 +54,15 @@ it('uses the longest displayed race, then replaces its schedule with the officia
   const screen = open()
   await advance(0)
   const clock = () => screen.get('header .clock').text()
-  expect(clock()).toBe('25:01:03')
+  expect(clock()).toBe('1d 01:01:03')
   expect(screen.get('header').text()).not.toMatch(/elapsed time/i)
   expect(screen.get('.status').text()).toBe('Connected')
   expect(screen.get('.connection time').text()).toContain('Updated')
   await advance(1)
-  expect(clock()).toBe('25:01:04')
+  expect(clock()).toBe('1d 01:01:04')
   current.races[1]!.starts = [{ name: 'A', at: '2026-12-16T03:00:00Z' }]
   await advance(14)
-  expect(clock()).toBe('25:00:15')
+  expect(clock()).toBe('1d 01:00:15')
 })
 
 it('holds zero before the scheduled gun and ticks past it in organizer view', async () => {
@@ -87,7 +87,7 @@ it('rotates through all five modes over 100 seconds independently of the 15-seco
   expect(screen.text()).toContain('Latest finishers')
   expect(screen.text()).toContain('Open')
   expect(screen.text()).not.toMatch(/Official|Provisional/)
-  expect(screen.text()).toContain('01:02:03')
+  expect(screen.text()).toContain('01:02:03.000')
   expect(screen.text()).toContain(finish.name)
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:00:40')
@@ -100,7 +100,7 @@ it('rotates through all five modes over 100 seconds independently of the 15-seco
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:01:00')
   expect(screen.text()).toContain('Checkpoint updates')
-  expect(screen.text()).toContain('2026-12-17 15:00 (3hrs)')
+  expect(screen.text()).toContain('2026-12-17 15:00 (03:00:00)')
   await advance(20)
   expect(screen.get('.clock').text()).toBe('00:01:20')
   expect(screen.text()).toContain('Race announcements')
@@ -167,7 +167,7 @@ it.each([true, false])('shows every simultaneous finish with a safe name in four
   expect(screen.findAll('.legend span').map(cell => cell.text())).toEqual(
     ['Bib Number', 'Runner Name', 'Race Category', 'Elapsed Time'])
   expect(screen.findAll('.finisher-name').map(cell => cell.text()).sort()).toEqual([finish.name, 'Bib 0071'])
-  expect(screen.findAll('.finish-result').map(cell => cell.text())).toEqual(['01:02:03', '01:02:03'])
+  expect(screen.findAll('.finish-result').map(cell => cell.text())).toEqual(['01:02:03.000', '01:02:03.000'])
   expect(screen.findAll('.race-category').every(cell => cell.text() === 'Trail · Open')).toBe(true)
 })
 
@@ -201,7 +201,7 @@ it('uses the bib in a restricted spotlight and retains elapsed and crossing time
   await advance(16)
   expect(screen.get('.highlight h3').text()).toBe('Bib 0042')
   expect(screen.get('.highlight small').text()).toContain('Trail · Open')
-  expect(screen.get('.finish-time').text()).toContain('01:02:03')
+  expect(screen.get('.finish-time').text()).toContain('01:02:03.000')
   expect(screen.get('.finish-time span').text()).toBe('12:00:00')
 })
 
@@ -259,7 +259,7 @@ it('shows server ranks and checkpoint times beyond a day on refresh', async () =
   current.races[0]!.boards[0]!.standings = rows
   const screen = open()
   await advance(0)
-  expect(screen.text()).toContain('25:01:01')
+  expect(screen.text()).toContain('1d 01:01:01.000')
   expect(screen.text()).toContain('Ridge')
   expect(screen.text()).toContain('#2')
   current = structuredClone(current)
@@ -287,8 +287,8 @@ it('restores legacy finish ties on refresh and respects server ranks when standi
   delete board.standings
   await advance(15)
   expect(ranks()).toEqual(['#1', '#1', '#3'])
-  expect(screen.text()).toContain('25:10:12')
-  expect(screen.text()).toContain('25:15:30')
+  expect(screen.text()).toContain('1d 01:10:12.000')
+  expect(screen.text()).toContain('1d 01:15:30.000')
 
   board.standings = standings
   await advance(15)

@@ -18,10 +18,12 @@ export function stationCutoffs({ cutoffs, timeZoneId }) {
   for (const visit of cutoffs) {
     const label = visit.raceName + ' · ' + visit.sequence + '. ' + visit.name + ' · '
     function add(seconds, prefix) {
-      if (!seconds) return rows.push(prefix + 'No cutoff')
-      const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-        .map((n, i) => n ? n + ['hr', 'min', 'sec'][i] + (n === 1 ? '' : 's') : '')
-        .filter(Boolean).join(' ')
+      if (seconds == null || seconds === 0) return rows.push(prefix + 'No cutoff')
+      if (!Number.isInteger(seconds) || seconds < 0) return rows.push(prefix + '—')
+      const days = seconds > 86400 ? Math.floor(seconds / 86400) : 0
+      const hours = Math.floor(seconds / 3600) - days * 24
+      const duration = (days ? days + 'd ' : '') + [hours, Math.floor(seconds / 60) % 60, seconds % 60]
+        .map(n => String(n).padStart(2, '0')).join(':')
       if (visit.basis === 'Net') return rows.push(prefix + 'Individual start (' + duration + ')')
       for (const start of visit.starts) {
         const scope = start.waveName || (visit.starts.length > 1 ? 'Race' : '')
@@ -29,7 +31,7 @@ export function stationCutoffs({ cutoffs, timeZoneId }) {
       }
     }
     add(visit.cutoffDurationSeconds, label)
-    if (visit.finishLimit) add(visit.finishLimit, label + 'Race finish · ')
+    if (visit.finishLimit != null && visit.finishLimit !== 0) add(visit.finishLimit, label + 'Race finish · ')
   }
   return rows.length ? rows : ['No cutoff']
 }

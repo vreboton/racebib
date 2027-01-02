@@ -51,6 +51,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 #cutoff-panel, #single-cutoff { grid-column: 1 / -1; overflow-wrap: anywhere; color: #ffe7ae; }
 #cutoff-summary { font-weight: 700; padding: .4rem 0; cursor: pointer; }
 #cutoff-list { white-space: pre-line; }
+.cutoff-duration { white-space: nowrap; }
 #event-name { margin: 0; color: #c5e6d7; font-weight: 600; }
 .badges { flex-wrap: wrap; margin: .45rem 0; gap: .4rem; }
 .badges span { padding: .18rem .6rem; border-radius: 2rem; font-weight: 700; background: #ffe7ae; color: #523807; font-size: .83rem; }

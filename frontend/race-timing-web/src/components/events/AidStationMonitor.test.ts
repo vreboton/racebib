@@ -56,7 +56,7 @@ it('shows authoritative counts per visit and opens all occurrences of a physical
   expect(wrapper.findAll('tbody tr')).toHaveLength(3)
   const second = wrapper.findAll('tbody tr')[1]!
   for (const content of ['long-second', 'Inferred incoming / outstanding7', 'Known withdrawals1',
-    'Missing splits4', 'Unresolved observations3', 'Configured cutoff2026-12-17 15:00 (4hrs)', 'Latest accepted crossingUnavailable'])
+    'Missing splits4', 'Unresolved observations3', 'Configured cutoff2026-12-17 15:00 (04:00:00)', 'Latest accepted crossingUnavailable'])
     expect(second.text()).toContain(content)
   expect(wrapper.text()).toContain('Zero incoming does not clear a station for closure')
   await wrapper.findAll('.station-link')[0]!.trigger('click')

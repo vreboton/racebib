@@ -1,3 +1,4 @@
+import { clockDuration, measuredDuration } from './cutoff'
 import type { RunnerRow } from './raceControl'
 import type { EventStatus } from './events'
 
@@ -33,6 +34,12 @@ function value(row: RunnerRow, key: ResultKey) {
 }
 
 export function cell(row: RunnerRow, key: ResultKey) {
+  if (key === 'penaltySeconds') return clockDuration(row.penaltySeconds)
+  if (key === 'recorded' || key === 'official') return measuredDuration(row[key])
+  return csvCell(row, key)
+}
+
+function csvCell(row: RunnerRow, key: ResultKey) {
   if (key === 'penaltySeconds') return duration(row.penaltySeconds * 1e6)
   if (key === 'recorded' || key === 'official') return duration(row[key])
   if (key === 'classification' && row.classification.startsWith('D')) return row.classification.toUpperCase()
@@ -59,7 +66,7 @@ function quote(s: string) {
 }
 export function resultsCsv(rows: RunnerRow[]) {
   const lines = [columns.map(([title]) => quote(title)).join(',')]
-  for (const row of rows) lines.push(columns.map(([, key]) => quote(cell(row, key))).join(','))
+  for (const row of rows) lines.push(columns.map(([, key]) => quote(csvCell(row, key))).join(','))
   return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
 

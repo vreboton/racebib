@@ -2,8 +2,30 @@ import { localTime, utcTimestamp } from './eventTime'
 
 export function durationInput(seconds?: number | null) {
   if (!seconds) return ''
+  return clockParts(seconds)
+}
+
+function clockParts(seconds: number) {
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map(n => String(n).padStart(2, '0')).join(':')
+}
+
+function displayClock(seconds: number, overDay: boolean) {
+  if (!overDay) return clockParts(seconds)
+  return Math.floor(seconds / 86400) + 'd ' + clockParts(seconds % 86400)
+}
+
+export function clockDuration(seconds?: number | null) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '—'
+  const whole = Math.floor(seconds)
+  return displayClock(whole, whole > 86400)
+}
+
+export function measuredDuration(us?: number | null) {
+  if (us == null || !Number.isFinite(us) || us < 0) return '—'
+  const ms = Math.floor(us / 1000)
+  const clock = displayClock(Math.floor(ms / 1000), ms > 86400000)
+  return clock + '.' + String(ms % 1000).padStart(3, '0')
 }
 
 export function durationSeconds(value: string) {
@@ -17,10 +39,8 @@ export function durationSeconds(value: string) {
 export function formatCutoff(seconds: number | null | undefined, start: string | null | undefined,
   zone: string, pending = 'Start pending') {
   if (seconds == null || seconds === 0) return 'No cutoff'
-  if (!Number.isInteger(seconds) || seconds < 0) return 'Invalid duration'
-  const duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map((n, i) => n ? String(n) + ['hr', 'min', 'sec'][i] + (n === 1 ? '' : 's') : '')
-    .filter(Boolean).join(' ')
+  if (!Number.isInteger(seconds) || seconds < 0) return '—'
+  const duration = clockDuration(seconds)
   const instant = new Date((start ? Date.parse(utcTimestamp(start)) : NaN) + seconds * 1000)
   const time = Number.isFinite(instant.getTime()) ? localTime(instant, zone).slice(0, 16).replace('T', ' ') : pending
   return time + ' (' + duration + ')'

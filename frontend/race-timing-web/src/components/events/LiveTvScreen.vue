@@ -45,7 +45,7 @@
             <small v-fit>{{ spotlight.race }} · {{ spotlight.finish.category || 'Open' }} · Bib {{ spotlight.finish.bib }}</small>
             <h3 v-fit dir="auto">{{ runnerName(spotlight.finish) }}</h3>
             <div class="finish-time">
-              <strong>{{ elapsed(spotlight.finish.elapsed) }}</strong>
+              <strong>{{ measuredDuration(spotlight.finish.elapsed) || '—' }}</strong>
               <span>{{ clock(spotlight.finish.finish) }}</span>
             </div>
           </section>
@@ -63,7 +63,7 @@
               <div><small>Started</small><b>{{ focus.race.started }}</b></div>
               <div><small>On course</small><b>{{ focus.race.onCourse }}</b></div>
               <div><small>Finishers</small><b>{{ focus.race.finished }}</b></div>
-              <div><small>{{ focus.start?.name || 'Gun' }} · elapsed</small><b>{{ since(focus.start?.at) }}</b></div>
+              <div><small>{{ focus.start?.name || 'Gun' }} · elapsed</small><b v-fit>{{ since(focus.start?.at) }}</b></div>
             </div>
             <div v-else class="empty">No active races</div>
           </section>
@@ -75,7 +75,7 @@
               <strong v-fit>{{ f.bib }}</strong>
               <b v-fit class="finisher-name" dir="auto">{{ runnerName(f) }}</b>
               <div class="race-category" v-fit>{{ race }} · {{ f.category || 'Open' }}</div>
-              <div class="finish-result"><strong>{{ elapsed(f.elapsed) }}</strong></div>
+              <div class="finish-result" v-fit><strong>{{ measuredDuration(f.elapsed) || '—' }}</strong></div>
             </div>
             <div v-if="!competitors.length" class="empty">Waiting for accepted finishes</div>
           </section>
@@ -89,7 +89,7 @@
               <div class="identity"><b>{{ runnerName(f) }}</b></div>
               <span>{{ '#' + f.rank }}{{ f.division ? ' · ' + f.division : '' }}</span>
               <span v-fit>{{ 'checkpoint' in f ? f.checkpoint : 'Finish' }}</span>
-              <strong>{{ elapsed(f.elapsed) }}</strong>
+              <strong v-fit>{{ measuredDuration(f.elapsed) || '—' }}</strong>
             </div>
             <div v-if="!leaders.length" class="empty">Waiting for accepted crossings</div>
           </section>
@@ -123,7 +123,7 @@ import { computed, onMounted, onUnmounted, ref, type ObjectDirective } from 'vue
 import LiveTvTicker from './LiveTvTicker.vue'
 import { useLiveTv } from '../../composables/useLiveTv'
 import { elapsed, labels, modes, totals, type Finish, type Mode, type TvRace } from '../../services/liveTv'
-import { formatCutoff } from '../../services/cutoff'
+import { formatCutoff, measuredDuration } from '../../services/cutoff'
 
 const props = defineProps<{ eventId: string; publicView: boolean; preview?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
